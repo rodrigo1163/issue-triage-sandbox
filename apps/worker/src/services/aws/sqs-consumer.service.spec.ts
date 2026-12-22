@@ -1,0 +1,267 @@
+import { HumanReviewReason, TriageStatus } from '@prisma/client';
+import { SqsConsumerService } from './sqs-consumer.service';
+import type { IssueTriageRepository } from '../triage/issue-triage.repository.js';
+import type { ProjectCatalogService } from '../catalog/project-catalog.service.js';
+import type { TriageGraphService } from '../../graph/triage-graph.service.js';
+
+jest.mock('../../graph/triage-graph.service.js', () => ({
+  TriageGraphService: class TriageGraphService {},
+}));
+
+describe('SqsConsumerService analysis decisions', () => {
+  const event = {
+    eventId: 'event-1',
+    type: 'issue.created' as const,
+    occurredAt: '2026-12-22T12:00:00.000Z',
+    data: {
+      repository: 'equipe/projeto-teste',
+      issueNumber: 42,
+      title: 'Erro ao entrar no sistema',
+      description: 'Ao enviar o formulário, recebo erro 500.',
+      missingInformation: [],
+    },
+  };
+  const queuedTriage = {
+    id: 'triage-id',
+    eventId: event.eventId,
+    repository: event.data.repository,
+    issueNumber: event.data.issueNumber,
+    title: event.data.title,
+    description: event.data.description,
+    status: TriageStatus.QUEUED,
+    humanReviewReason: null,
+  };
+  const project = {
+    repository: event.data.repository,
+    responsibles: ['time-plataforma'],
+    triageInstructions: ['coletar passos de reprodução'],
+  };
+  const analysisResult = {
+    category: 'BUG' as const,
+    summary: 'Relato de falha: ‘Ao enviar o formulário, recebo erro 500.’',
+    nextStep:
+      'Pedir os passos de reprodução e o log ou a mensagem completa do erro.',
+    evidence: [
+      {
+        source: 'ISSUE_DESCRIPTION' as const,
+        quote: 'Ao enviar o formulário, recebo erro 500.',
+      },
+    ],
+    missingInformation: [
+      'Passos de reprodução',
+      'Log ou mensagem completa do erro',
+    ],
+  };
+
+  function buildService(overrides: Record<string, unknown> = {}) {
+    const issueTriageRepository = {
+      findByEventId: jest.fn().mockResolvedValue(queuedTriage),
+      markHumanReview: jest.fn().mockResolvedValue({ count: 1 }),
+      markAnalyzed: jest.fn().mockResolvedValue({ count: 1 }),
+      ...overrides,
+    } as unknown as IssueTriageRepository;
+    const projectCatalogService = {
+      findByRepository: jest.fn().mockResolvedValue(project),
+    } as unknown as ProjectCatalogService;
+    const triageGraphService = {
+      analyze: jest.fn(),
+    } as unknown as TriageGraphService;
+
+    return {
+      service: new SqsConsumerService(
+        issueTriageRepository,
+        projectCatalogService,
+        triageGraphService,
+      ),
+      issueTriageRepository,
+      projectCatalogService,
+      triageGraphService,
+    };
+  }
+
+  function message() {
+    return { Body: JSON.stringify(event), MessageId: 'message-1' } as never;
+  }
+
+  it('persists a valid specialist result as ANALYZED', async () => {
+    const { service, issueTriageRepository, triageGraphService } =
+      buildService();
+    jest.mocked(triageGraphService.analyze).mockResolvedValue({
+      issue: {
+        repository: event.data.repository,
+        issueNumber: event.data.issueNumber,
+        title: event.data.title,
+        description: event.data.description,
+      },
+      intent: 'BUG',
+      reason: 'há falha descrita',
+      missingInformation: [],
+      analysisDecision: 'ANALYZED',
+      analysisResult,
+    } as never);
+
+    await service.handleMessage(message());
+
+    expect(issueTriageRepository.markAnalyzed).toHaveBeenCalledWith(
+      queuedTriage.id,
+      analysisResult,
+    );
+  });
+
+  it('keeps a sufficient QUESTION in human review with its category', async () => {
+    const { service, issueTriageRepository, triageGraphService } =
+      buildService();
+    jest.mocked(triageGraphService.analyze).mockResolvedValue({
+      intent: 'QUESTION',
+      reason: 'a issue pede orientação',
+      missingInformation: [],
+    } as never);
+
+    await service.handleMessage(message());
+
+    expect(issueTriageRepository.markHumanReview).toHaveBeenCalledWith(
+      queuedTriage.id,
+      HumanReviewReason.QUESTION_REQUIRES_REVIEW,
+      { category: 'QUESTION', missingInformation: [] },
+    );
+  });
+
+  it('uses INSUFFICIENT_INFORMATION for a QUESTION with missing details', async () => {
+    const { service, issueTriageRepository, triageGraphService } =
+      buildService();
+    jest.mocked(triageGraphService.analyze).mockResolvedValue({
+      intent: 'QUESTION',
+      reason: 'não há contexto suficiente',
+      missingInformation: ['qual comportamento é esperado'],
+    } as never);
+
+    await service.handleMessage(message());
+
+    expect(issueTriageRepository.markHumanReview).toHaveBeenCalledWith(
+      queuedTriage.id,
+      HumanReviewReason.INSUFFICIENT_INFORMATION,
+      {
+        category: 'QUESTION',
+        missingInformation: ['qual comportamento é esperado'],
+      },
+    );
+  });
+
+  it('sends an invalid specialist response to human review without persisting an analysis', async () => {
+    const { service, issueTriageRepository, triageGraphService } =
+      buildService();
+    jest.mocked(triageGraphService.analyze).mockResolvedValue({
+      intent: 'BUG',
+      missingInformation: [],
+      failureKind: 'INVALID_RESPONSE',
+      analysisDecision: 'INVALID_SPECIALIST_RESULT',
+      analysisError: 'evidence quote is not present in the issue',
+    } as never);
+
+    await service.handleMessage(message());
+
+    expect(issueTriageRepository.markAnalyzed).not.toHaveBeenCalled();
+    expect(issueTriageRepository.markHumanReview).toHaveBeenCalledWith(
+      queuedTriage.id,
+      HumanReviewReason.INVALID_SPECIALIST_RESULT,
+      {
+        category: 'BUG',
+        missingInformation: [],
+        analysisError: 'evidence quote is not present in the issue',
+      },
+    );
+  });
+
+  it('sends an invalid classifier response to human review without a category', async () => {
+    const { service, issueTriageRepository, triageGraphService } =
+      buildService();
+    jest.mocked(triageGraphService.analyze).mockResolvedValue({
+      failureKind: 'INVALID_RESPONSE',
+      error: 'classifier schema is invalid',
+      missingInformation: [],
+    } as never);
+
+    await service.handleMessage(message());
+
+    expect(issueTriageRepository.markHumanReview).toHaveBeenCalledWith(
+      queuedTriage.id,
+      HumanReviewReason.INVALID_SPECIALIST_RESULT,
+      { analysisError: 'classifier schema is invalid' },
+    );
+  });
+
+  it('rejects an analyzed result whose category differs from the selected route', async () => {
+    const { service, issueTriageRepository, triageGraphService } =
+      buildService();
+    jest.mocked(triageGraphService.analyze).mockResolvedValue({
+      intent: 'BUG',
+      missingInformation: [],
+      analysisDecision: 'ANALYZED',
+      analysisResult: { ...analysisResult, category: 'IMPROVEMENT' },
+    } as never);
+
+    await service.handleMessage(message());
+
+    expect(issueTriageRepository.markAnalyzed).not.toHaveBeenCalled();
+    expect(issueTriageRepository.markHumanReview).toHaveBeenCalledWith(
+      queuedTriage.id,
+      HumanReviewReason.INVALID_SPECIALIST_RESULT,
+      {
+        category: 'BUG',
+        missingInformation: [],
+        analysisError: 'Analysis category does not match the selected route',
+      },
+    );
+  });
+
+  it('propagates operational failures without creating a human-review decision', async () => {
+    const { service, issueTriageRepository, triageGraphService } =
+      buildService();
+    jest.mocked(triageGraphService.analyze).mockResolvedValue({
+      error: 'provider timeout',
+      failureKind: 'OPERATIONAL_FAILURE',
+      missingInformation: [],
+    } as never);
+
+    await expect(service.handleMessage(message())).rejects.toThrow(
+      'Triage graph failed: provider timeout',
+    );
+    expect(issueTriageRepository.markHumanReview).not.toHaveBeenCalled();
+    expect(issueTriageRepository.markAnalyzed).not.toHaveBeenCalled();
+  });
+
+  it('does not invoke the graph again for an already analyzed triage', async () => {
+    const { service, triageGraphService } = buildService({
+      findByEventId: jest.fn().mockResolvedValue({
+        ...queuedTriage,
+        status: TriageStatus.ANALYZED,
+      }),
+    });
+
+    await service.handleMessage(message());
+
+    expect(triageGraphService.analyze).not.toHaveBeenCalled();
+  });
+
+  it('does not overwrite a decision made concurrently', async () => {
+    const { service, issueTriageRepository, triageGraphService } = buildService(
+      {
+        markAnalyzed: jest.fn().mockResolvedValue({ count: 0 }),
+        findByEventId: jest.fn().mockResolvedValue({
+          ...queuedTriage,
+          status: TriageStatus.HUMAN_REVIEW,
+        }),
+      },
+    );
+    jest.mocked(triageGraphService.analyze).mockResolvedValue({
+      intent: 'BUG',
+      missingInformation: [],
+      analysisDecision: 'ANALYZED',
+      analysisResult,
+    } as never);
+
+    await service.handleMessage(message());
+
+    expect(issueTriageRepository.markHumanReview).not.toHaveBeenCalled();
+  });
+});

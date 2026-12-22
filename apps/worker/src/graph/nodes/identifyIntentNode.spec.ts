@@ -107,4 +107,35 @@ describe('IdentifyIntentNode', () => {
       missingInformation: ['project catalog entry'],
     });
   });
+
+  it('classifies a malformed catalog observation as an invalid response', async () => {
+    const node = new IdentifyIntentNode(
+      {
+        generateStructured: jest.fn().mockResolvedValue({
+          success: true,
+          data: {
+            intent: 'BUG',
+            reason: 'há falha descrita',
+            missingInformation: [],
+          },
+          toolObservations: [
+            {
+              name: 'get_project_catalog',
+              content: '{not-json',
+            },
+          ],
+        }),
+      } as unknown as TriageLlmClient,
+      {
+        findByRepository: jest.fn(),
+      } as unknown as ProjectCatalogService,
+    );
+
+    const result = await node.execute({ issue } as TriageGraphState);
+
+    expect(result).toEqual({
+      error: 'Catalog tool observation is not valid JSON',
+      failureKind: 'INVALID_RESPONSE',
+    });
+  });
 });

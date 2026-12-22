@@ -3,10 +3,15 @@ import type { Message } from '@aws-sdk/client-sqs';
 import { SqsConsumerEventHandler, SqsMessageHandler } from '@ssut/nestjs-sqs';
 import z from 'zod';
 import { ISSUE_TRIAGE_QUEUE_NAME } from './sqs-queue.constants';
-import { HumanReviewReason, TriageStatus } from '@prisma/client';
+import {
+  HumanReviewReason,
+  TriageCategory,
+  TriageStatus,
+} from '@prisma/client';
 import { IssueTriageRepository } from '../triage/issue-triage.repository.js';
 import { ProjectCatalogService } from '../catalog/project-catalog.service.js';
 import { TriageGraphService } from '../../graph/triage-graph.service.js';
+import type { AnalysisResult } from '../../graph/analysis/analysis-schemas.js';
 
 const issueCreatedMessageSchema = z.object({
   eventId: z.string().min(1),
@@ -81,9 +86,12 @@ export class SqsConsumerService {
       throw new Error(`Triage not found for event ${event.eventId}`);
     }
 
-    if (triage.status === TriageStatus.HUMAN_REVIEW) {
+    if (
+      triage.status === TriageStatus.HUMAN_REVIEW ||
+      triage.status === TriageStatus.ANALYZED
+    ) {
       this.logger.log(
-        `Human review already persisted for ${triage.repository}#${triage.issueNumber}: ${triage.humanReviewReason}`,
+        `Triage already finalized for ${triage.repository}#${triage.issueNumber}: ${triage.status}`,
       );
       return;
     }
@@ -95,9 +103,10 @@ export class SqsConsumerService {
     }
 
     if (!triage.description?.trim()) {
-      await this.issueTriageRepository.markHumanReview(
+      await this.persistHumanReview(
         triage.id,
         HumanReviewReason.MISSING_DESCRIPTION,
+        triage.eventId,
       );
       this.logger.warn(
         `Human review required for ${triage.repository}#${triage.issueNumber}: missing description`,
@@ -110,9 +119,10 @@ export class SqsConsumerService {
     );
 
     if (!project) {
-      await this.issueTriageRepository.markHumanReview(
+      await this.persistHumanReview(
         triage.id,
         HumanReviewReason.UNKNOWN_REPOSITORY,
+        triage.eventId,
       );
       this.logger.warn(
         `Human review required for ${triage.repository}#${triage.issueNumber}: repository not found in catalog`,
@@ -133,18 +143,54 @@ export class SqsConsumerService {
       },
     });
 
-    if (analysis.error) {
+    if (analysis.failureKind === 'OPERATIONAL_FAILURE') {
+      throw new Error(`Triage graph failed: ${analysis.error}`);
+    }
+
+    const invalidSpecialistResult =
+      analysis.analysisDecision === 'INVALID_SPECIALIST_RESULT' &&
+      (analysis.intent === 'BUG' || analysis.intent === 'IMPROVEMENT');
+
+    if (
+      analysis.failureKind === 'INVALID_RESPONSE' &&
+      !invalidSpecialistResult
+    ) {
+      await this.persistHumanReview(
+        triage.id,
+        HumanReviewReason.INVALID_SPECIALIST_RESULT,
+        triage.eventId,
+        {
+          analysisError: this.shortAnalysisError(analysis.error),
+        },
+      );
+      this.logger.warn(
+        `Invalid AI response sent to human review for ${triage.repository}#${triage.issueNumber}`,
+      );
+      return;
+    }
+
+    if (analysis.error && !invalidSpecialistResult) {
       throw new Error(`Triage graph failed: ${analysis.error}`);
     }
 
     if (!analysis.intent) {
-      throw new Error('Triage graph did not return an intent');
+      await this.persistHumanReview(
+        triage.id,
+        HumanReviewReason.INVALID_SPECIALIST_RESULT,
+        triage.eventId,
+        {
+          analysisError: 'Triage graph did not return an intent',
+        },
+      );
+      return;
     }
 
     if (analysis.intent === 'HUMAN_REVIEW') {
-      await this.issueTriageRepository.markHumanReview(
+      await this.persistHumanReview(
         triage.id,
         HumanReviewReason.INSUFFICIENT_INFORMATION,
+        triage.eventId,
+        { missingInformation: analysis.missingInformation },
       );
       this.logger.warn(
         `Human review required for ${triage.repository}#${triage.issueNumber}: ${analysis.reason}`,
@@ -153,18 +199,140 @@ export class SqsConsumerService {
     }
 
     if (analysis.intent === 'QUESTION') {
-      await this.issueTriageRepository.markHumanReview(
-        triage.id,
-        HumanReviewReason.QUESTION_REQUIRES_REVIEW,
-      );
+      const reason = analysis.missingInformation.length
+        ? HumanReviewReason.INSUFFICIENT_INFORMATION
+        : HumanReviewReason.QUESTION_REQUIRES_REVIEW;
+
+      await this.persistHumanReview(triage.id, reason, triage.eventId, {
+        category: TriageCategory.QUESTION,
+        missingInformation: analysis.missingInformation,
+      });
       this.logger.log(
         `Question routed to human review for ${triage.repository}#${triage.issueNumber}: ${analysis.reason}`,
       );
       return;
     }
 
-    this.logger.log(
-      `Issue intent identified for ${triage.repository}#${triage.issueNumber}: ${analysis.intent} (${analysis.reason})`,
+    if (analysis.analysisDecision === 'ANALYZED' && analysis.analysisResult) {
+      const expectedCategory =
+        analysis.intent === 'BUG'
+          ? TriageCategory.BUG
+          : TriageCategory.IMPROVEMENT;
+
+      if (analysis.analysisResult.category !== expectedCategory) {
+        await this.persistHumanReview(
+          triage.id,
+          HumanReviewReason.INVALID_SPECIALIST_RESULT,
+          triage.eventId,
+          {
+            category: expectedCategory,
+            missingInformation: analysis.missingInformation,
+            analysisError:
+              'Analysis category does not match the selected route',
+          },
+        );
+        return;
+      }
+
+      await this.persistAnalyzed(
+        triage.id,
+        triage.eventId,
+        analysis.analysisResult,
+      );
+      this.logger.log(
+        `Issue analysis persisted for ${triage.repository}#${triage.issueNumber}: ${analysis.intent}`,
+      );
+      return;
+    }
+
+    if (analysis.analysisDecision === 'INSUFFICIENT_INFORMATION') {
+      await this.persistHumanReview(
+        triage.id,
+        HumanReviewReason.INSUFFICIENT_INFORMATION,
+        triage.eventId,
+        {
+          category:
+            analysis.intent === 'BUG'
+              ? TriageCategory.BUG
+              : TriageCategory.IMPROVEMENT,
+          missingInformation: analysis.missingInformation,
+        },
+      );
+      return;
+    }
+
+    await this.persistHumanReview(
+      triage.id,
+      HumanReviewReason.INVALID_SPECIALIST_RESULT,
+      triage.eventId,
+      {
+        category:
+          analysis.intent === 'BUG'
+            ? TriageCategory.BUG
+            : TriageCategory.IMPROVEMENT,
+        missingInformation: analysis.missingInformation,
+        analysisError: this.shortAnalysisError(
+          analysis.analysisError ??
+            'Specialist analysis did not return a decision',
+        ),
+      },
     );
+    this.logger.warn(
+      `Specialist result sent to human review for ${triage.repository}#${triage.issueNumber}`,
+    );
+  }
+
+  private async persistAnalyzed(
+    id: string,
+    eventId: string,
+    result: AnalysisResult,
+  ): Promise<void> {
+    const transition = await this.issueTriageRepository.markAnalyzed(
+      id,
+      result,
+    );
+    if (transition.count > 0) {
+      return;
+    }
+
+    await this.handleLostTransition(eventId);
+  }
+
+  private async persistHumanReview(
+    id: string,
+    reason: HumanReviewReason,
+    eventId: string,
+    details: Parameters<IssueTriageRepository['markHumanReview']>[2] = {},
+  ): Promise<void> {
+    const transition = Object.keys(details).length
+      ? await this.issueTriageRepository.markHumanReview(id, reason, details)
+      : await this.issueTriageRepository.markHumanReview(id, reason);
+    if (transition.count > 0) {
+      return;
+    }
+
+    await this.handleLostTransition(eventId);
+  }
+
+  private async handleLostTransition(eventId: string): Promise<void> {
+    const current = await this.issueTriageRepository.findByEventId(eventId);
+    if (
+      current?.status === TriageStatus.HUMAN_REVIEW ||
+      current?.status === TriageStatus.ANALYZED
+    ) {
+      this.logger.log(
+        `Triage was finalized concurrently for ${current.repository}#${current.issueNumber}`,
+      );
+      return;
+    }
+
+    throw new Error(`Could not finalize triage for event ${eventId}`);
+  }
+
+  private shortAnalysisError(error: string | undefined): string {
+    const normalized = (error ?? 'Invalid specialist result')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return (normalized || 'Invalid specialist result').slice(0, 500);
   }
 }

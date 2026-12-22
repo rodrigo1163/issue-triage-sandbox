@@ -126,6 +126,7 @@ describe('OpenRouterService agent execution', () => {
     if (result.success) {
       throw new Error('Expected the missing tool observation to fail');
     }
+    expect(result.kind).toBe('INVALID_RESPONSE');
     expect(result.error).toContain('tool');
   });
 
@@ -144,6 +145,47 @@ describe('OpenRouterService agent execution', () => {
     if (result.success) {
       throw new Error('Expected the agent failure to be returned');
     }
+    expect(result.kind).toBe('OPERATIONAL_FAILURE');
     expect(result.error).toContain('agent failed');
+  });
+
+  it('classifies a structured-output parsing failure as an invalid response', async () => {
+    mockAgentInvoke.mockRejectedValue(
+      new Error('StructuredOutputParsingError'),
+    );
+    const service = new OpenRouterService(env);
+
+    const result = await service.generateStructured(
+      'system',
+      'user',
+      outputSchema,
+      [catalogTool],
+    );
+
+    expect(result).toEqual({
+      success: false,
+      kind: 'INVALID_RESPONSE',
+      error: 'StructuredOutputParsingError',
+    });
+  });
+
+  it('keeps a database schema failure operational', async () => {
+    mockAgentInvoke.mockRejectedValue(
+      new Error('database schema is unavailable'),
+    );
+    const service = new OpenRouterService(env);
+
+    const result = await service.generateStructured(
+      'system',
+      'user',
+      outputSchema,
+      [catalogTool],
+    );
+
+    expect(result.success).toBe(false);
+    if (result.success) {
+      throw new Error('Expected the database failure to be returned');
+    }
+    expect(result.kind).toBe('OPERATIONAL_FAILURE');
   });
 });

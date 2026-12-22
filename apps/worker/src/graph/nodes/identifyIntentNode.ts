@@ -27,15 +27,22 @@ export class IdentifyIntentNode {
       );
 
       if (!result.success) {
-        return { error: result.error };
+        return {
+          error: result.error,
+          failureKind: result.kind,
+        };
       }
 
-      const catalogObservation = result.toolObservations.find(
-        (observation) => observation.name === 'get_project_catalog',
-      );
+      const catalogObservation = result.toolObservations[0];
 
-      if (!catalogObservation) {
-        return { error: 'Catalog tool observation is missing' };
+      if (
+        result.toolObservations.length !== 1 ||
+        catalogObservation?.name !== 'get_project_catalog'
+      ) {
+        return {
+          error: 'Catalog tool observation is missing or duplicated',
+          failureKind: 'INVALID_RESPONSE',
+        };
       }
 
       let catalogResult: unknown;
@@ -43,14 +50,20 @@ export class IdentifyIntentNode {
       try {
         catalogResult = JSON.parse(catalogObservation.content);
       } catch {
-        return { error: 'Catalog tool observation is not valid JSON' };
+        return {
+          error: 'Catalog tool observation is not valid JSON',
+          failureKind: 'INVALID_RESPONSE',
+        };
       }
 
       const parsedCatalogResult =
         ProjectCatalogToolResultSchema.safeParse(catalogResult);
 
       if (!parsedCatalogResult.success) {
-        return { error: 'Catalog tool observation has an invalid shape' };
+        return {
+          error: 'Catalog tool observation has an invalid shape',
+          failureKind: 'INVALID_RESPONSE',
+        };
       }
 
       if (!parsedCatalogResult.data.found) {
@@ -61,9 +74,27 @@ export class IdentifyIntentNode {
         };
       }
 
-      return result.data;
+      if (
+        parsedCatalogResult.data.project.repository !== state.issue.repository
+      ) {
+        return {
+          error: 'Catalog tool observation belongs to another repository',
+          failureKind: 'INVALID_RESPONSE',
+        };
+      }
+
+      const parsedIntent = IssueIntentSchema.safeParse(result.data);
+      if (!parsedIntent.success) {
+        return {
+          error: 'The classifier response does not match the intent schema',
+          failureKind: 'INVALID_RESPONSE',
+        };
+      }
+
+      return parsedIntent.data;
     } catch (error) {
       return {
+        failureKind: 'OPERATIONAL_FAILURE',
         error: error instanceof Error ? error.message : String(error),
       };
     }

@@ -1,10 +1,20 @@
 import { z } from 'zod';
+import {
+  AnalysisDecisionSchema,
+  AnalysisFailureKindSchema,
+  AnalysisResultSchema,
+  BugSpecialistProposalSchema,
+  ImprovementSpecialistProposalSchema,
+  ToolObservationSchema,
+} from './analysis/analysis-schemas.js';
 
-export const IssueIntentSchema = z.object({
-  intent: z.enum(['BUG', 'IMPROVEMENT', 'QUESTION', 'HUMAN_REVIEW']),
-  reason: z.string().trim().min(1),
-  missingInformation: z.array(z.string().trim().min(1)).default([]),
-});
+export const IssueIntentSchema = z
+  .object({
+    intent: z.enum(['BUG', 'IMPROVEMENT', 'QUESTION', 'HUMAN_REVIEW']),
+    reason: z.string().trim().min(1),
+    missingInformation: z.array(z.string().trim().min(1)).default([]),
+  })
+  .strict();
 
 const TriageIssueSchema = z.object({
   repository: z.string().min(1),
@@ -19,6 +29,14 @@ export const TriageGraphStateSchema = z.object({
   reason: z.string().optional(),
   missingInformation: z.array(z.string()).default([]),
   error: z.string().optional(),
+  failureKind: AnalysisFailureKindSchema.optional(),
+  specialistProposal: z
+    .union([BugSpecialistProposalSchema, ImprovementSpecialistProposalSchema])
+    .optional(),
+  specialistToolObservations: z.array(ToolObservationSchema).optional(),
+  analysisDecision: AnalysisDecisionSchema.optional(),
+  analysisResult: AnalysisResultSchema.optional(),
+  analysisError: z.string().optional(),
 });
 
 export type IssueIntent = z.infer<typeof IssueIntentSchema>;

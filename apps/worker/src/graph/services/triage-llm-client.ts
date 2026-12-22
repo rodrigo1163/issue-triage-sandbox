@@ -1,5 +1,9 @@
 import type { StructuredToolInterface } from '@langchain/core/tools';
 import type { ZodType } from 'zod';
+import type {
+  AnalysisFailureKind,
+  ToolObservation as SchemaToolObservation,
+} from '../analysis/analysis-schemas.js';
 
 export type StructuredGenerationResult<T> =
   | {
@@ -9,13 +13,11 @@ export type StructuredGenerationResult<T> =
     }
   | {
       success: false;
+      kind: AnalysisFailureKind;
       error: string;
     };
 
-export type ToolObservation = {
-  name: string;
-  content: string;
-};
+export type ToolObservation = SchemaToolObservation;
 
 export interface TriageLlmClient {
   generateStructured<T>(

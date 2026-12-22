@@ -11,6 +11,7 @@ enum TriageStatus {
   RECEIVED
   QUEUED
   HUMAN_REVIEW
+  ANALYZED
 }
 
 enum HumanReviewReason {
@@ -18,6 +19,13 @@ enum HumanReviewReason {
   MISSING_DESCRIPTION
   INSUFFICIENT_INFORMATION
   QUESTION_REQUIRES_REVIEW
+  INVALID_SPECIALIST_RESULT
+}
+
+enum TriageCategory {
+  BUG
+  IMPROVEMENT
+  QUESTION
 }
 
 model IssueTriage {
@@ -30,9 +38,15 @@ model IssueTriage {
   description String?
   occurredAt  DateTime
 
-  status            TriageStatus      @default(RECEIVED)
-  humanReviewReason HumanReviewReason?
-  sqsMessageId      String?
+  status             TriageStatus       @default(RECEIVED)
+  humanReviewReason  HumanReviewReason?
+  category           TriageCategory?
+  summary            String?
+  nextStep           String?
+  evidence           Json?
+  missingInformation String[]           @default([])
+  analysisError      String?
+  sqsMessageId       String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

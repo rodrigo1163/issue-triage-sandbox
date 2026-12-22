@@ -36,18 +36,18 @@ comentário no GitHub → consulta do resultado
 ### 1. Completar a análise com IA
 
 - [x] Expor o catálogo como ferramenta controlada pela aplicação.
-- [ ] Criar o especialista de bugs.
-- [ ] Criar o especialista de melhorias.
-- [ ] Definir a saída comum dos especialistas:
-  - [ ] categoria;
-  - [ ] resumo;
-  - [ ] próximo passo;
-  - [ ] evidências usadas;
-  - [ ] informações faltantes.
-- [ ] Persistir categoria, resumo, próximo passo e evidências no banco.
-- [ ] Validar que a IA não inventa arquivos, causas, dependências ou diagnósticos.
-- [ ] Decidir e implementar o tratamento de `QUESTION` com informação suficiente.
-- [ ] Criar testes dos especialistas com respostas simuladas da IA.
+- [x] Criar o especialista de bugs.
+- [x] Criar o especialista de melhorias.
+- [x] Definir a saída comum dos especialistas:
+  - [x] categoria;
+  - [x] resumo;
+  - [x] próximo passo;
+  - [x] evidências usadas;
+  - [x] informações faltantes.
+- [x] Persistir categoria, resumo, próximo passo e evidências no banco.
+- [x] Validar que a IA não inventa arquivos, causas, dependências ou diagnósticos.
+- [x] Decidir e implementar o tratamento de `QUESTION` com informação suficiente.
+- [x] Criar testes dos especialistas com respostas simuladas da IA.
 
 ### 2. Publicar a triagem no GitHub
 
@@ -119,5 +119,6 @@ comentário no GitHub → consulta do resultado
 
 - O build da API e do Worker passa.
 - Já existem testes automatizados do catálogo, do harness de tools e do nó `identifyIntent`.
-- Issues `BUG` e `IMPROVEMENT` atualmente terminam apenas em log e permanecem como `QUEUED`.
+- Issues `BUG` e `IMPROVEMENT` passam pelos especialistas, são validadas e
+  terminam como `ANALYZED` ou `HUMAN_REVIEW`.
 - A publicação no GitHub e o endpoint de consulta ainda não existem.
