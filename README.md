@@ -54,7 +54,7 @@ Backend distribuído para receber issues do GitHub, organizar o processamento e 
 
 - [x] Escolher e integrar o adaptador do provedor OpenRouter.
 - [x] Criar a fundação do harness com instruções fixas e saída estruturada validada.
-- [ ] Expor o catálogo como ferramenta controlada da IA.
+- [x] Expor o catálogo como ferramenta controlada da IA.
 - [ ] Criar especialista para bugs.
 - [ ] Criar especialista para melhorias.
 - [x] Classificar como `BUG`, `IMPROVEMENT` ou `QUESTION`.
@@ -99,11 +99,41 @@ Worker carrega a triagem
 Worker verifica descrição e catálogo
       ├─ descrição ausente ou repositório desconhecido → HUMAN_REVIEW
       └─ catálogo válido → grafo `identifyIntent`
+                              ↓
+                        ferramenta `get_project_catalog`
+                              ↓
+                        classificação estruturada
                               ├─ BUG → especialista futuro
                               ├─ IMPROVEMENT → especialista futuro
                               ├─ QUESTION → HUMAN_REVIEW
                               └─ HUMAN_REVIEW → revisão humana
 ```
+
+## Ferramenta controlada do catálogo
+
+O nó `identifyIntent` não recebe o catálogo diretamente no prompt. O harness
+disponibiliza a ferramenta de leitura `get_project_catalog`, que não recebe
+argumentos: a aplicação captura o repositório persistido da issue e executa a
+consulta somente para esse repositório.
+
+A ferramenta consulta apenas registros ativos e retorna o contrato reduzido:
+
+```json
+{
+  "found": true,
+  "project": {
+    "repository": "equipe/projeto-teste",
+    "responsibles": ["time-plataforma"],
+    "triageInstructions": ["coletar passos de reprodução"]
+  }
+}
+```
+
+Quando não encontra o repositório, retorna `found: false`. O modelo deve
+consultar a ferramenta antes de classificar; tool calls não registrados,
+ausência da consulta ou saída estruturada inválida falham de modo controlado,
+sem marcar a issue como analisada. A ferramenta é somente leitura e não pode
+publicar no GitHub nem alterar o banco.
 
 ## Executar localmente
 

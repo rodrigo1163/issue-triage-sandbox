@@ -35,7 +35,7 @@ comentário no GitHub → consulta do resultado
 
 ### 1. Completar a análise com IA
 
-- [ ] Expor o catálogo como ferramenta controlada pela aplicação.
+- [x] Expor o catálogo como ferramenta controlada pela aplicação.
 - [ ] Criar o especialista de bugs.
 - [ ] Criar o especialista de melhorias.
 - [ ] Definir a saída comum dos especialistas:

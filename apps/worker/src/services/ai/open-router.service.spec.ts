@@ -15,9 +15,13 @@ jest.mock('@langchain/openai', () => ({
   })),
 }));
 
-jest.mock('../../env/env.service.js', () => ({ EnvService: class EnvService {} }), {
-  virtual: true,
-});
+jest.mock(
+  '../../env/env.service.js',
+  () => ({ EnvService: class EnvService {} }),
+  {
+    virtual: true,
+  },
+);
 
 const outputSchema = z.object({
   intent: z.literal('BUG'),
@@ -46,13 +50,11 @@ describe('OpenRouterService tool calling', () => {
     jest.clearAllMocks();
     mockBindTools.mockReturnValue({ invoke: mockModelInvoke });
     mockWithStructuredOutput.mockReturnValue({ invoke: mockStructuredInvoke });
-    catalogTool.invoke = jest
-      .fn()
-      .mockResolvedValue({
-        role: 'tool',
-        content: '{"found":true}',
-        tool_call_id: 'call-1',
-      });
+    catalogTool.invoke = jest.fn().mockResolvedValue({
+      role: 'tool',
+      content: '{"found":true}',
+      tool_call_id: 'call-1',
+    });
   });
 
   it('executes only a registered tool and returns the final structured output', async () => {
@@ -83,7 +85,11 @@ describe('OpenRouterService tool calling', () => {
     expect(mockStructuredInvoke).toHaveBeenCalledTimes(1);
     expect(result).toEqual({
       success: true,
-      data: { intent: 'BUG', reason: 'há falha descrita', missingInformation: [] },
+      data: {
+        intent: 'BUG',
+        reason: 'há falha descrita',
+        missingInformation: [],
+      },
     });
   });
 
