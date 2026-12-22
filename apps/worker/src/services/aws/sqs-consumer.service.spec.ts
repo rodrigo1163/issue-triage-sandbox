@@ -285,6 +285,27 @@ describe('SqsConsumerService analysis decisions', () => {
     );
   });
 
+  it('keeps an SQS message for redelivery while another publication claim is active', async () => {
+    const { service } = buildService(
+      {
+        findByEventId: jest.fn().mockResolvedValue({
+          ...queuedTriage,
+          status: TriageStatus.ANALYZED,
+        }),
+      },
+      {
+        publishIfPending: jest.fn().mockResolvedValue({
+          status: 'SKIPPED',
+          reason: 'IN_PROGRESS',
+        }),
+      },
+    );
+
+    await expect(service.handleMessage(message())).rejects.toThrow(
+      'publication is already in progress',
+    );
+  });
+
   it('does not publish a HUMAN_REVIEW triage', async () => {
     const { service, triagePublicationService } = buildService({
       findByEventId: jest.fn().mockResolvedValue({
@@ -372,5 +393,27 @@ describe('SqsConsumerService analysis decisions', () => {
     await service.handleMessage(message());
 
     expect(issueTriageRepository.markHumanReview).not.toHaveBeenCalled();
+  });
+
+  it('publishes when a concurrent human-review transition loses to ANALYZED', async () => {
+    const findByEventId = jest
+      .fn()
+      .mockResolvedValueOnce({ ...queuedTriage, description: null })
+      .mockResolvedValueOnce({
+        ...queuedTriage,
+        status: TriageStatus.ANALYZED,
+      });
+    const { service, issueTriageRepository, triagePublicationService } =
+      buildService({
+        findByEventId,
+        markHumanReview: jest.fn().mockResolvedValue({ count: 0 }),
+      });
+
+    await service.handleMessage(message());
+
+    expect(issueTriageRepository.markHumanReview).toHaveBeenCalled();
+    expect(triagePublicationService.publishIfPending).toHaveBeenCalledWith(
+      queuedTriage.id,
+    );
   });
 });

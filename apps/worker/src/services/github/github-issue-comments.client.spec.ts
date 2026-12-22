@@ -10,7 +10,7 @@ jest.mock(
 describe('GithubIssueCommentsHttpClient', () => {
   const token = 'test-token';
   const apiUrl = 'https://api.github.com';
-  let fetchMock: jest.MockedFunction<typeof fetch>;
+  let fetchMock: jest.SpiedFunction<typeof fetch>;
   let client: GithubIssueCommentsHttpClient;
 
   function response(body: unknown, status = 200): Response {
@@ -146,15 +146,33 @@ describe('GithubIssueCommentsHttpClient', () => {
         response(`request failed with ${token} ${'x'.repeat(600)}`, status),
       );
 
-      const error = await client
-        .create('equipe/projeto', 42, 'triage body')
-        .catch((reason: unknown) => reason as Error);
+      let error: unknown;
+      try {
+        await client.create('equipe/projeto', 42, 'triage body');
+      } catch (reason) {
+        error = reason;
+      }
 
       expect(error).toBeInstanceOf(Error);
+      if (!(error instanceof Error)) {
+        return;
+      }
       expect(error.message).not.toContain(token);
       expect(error.message.length).toBeLessThanOrEqual(500);
     },
   );
+
+  it('sanitizes a response body read failure without leaking the token', async () => {
+    const failedResponse = response('ignored', 500);
+    jest
+      .mocked(failedResponse.text)
+      .mockRejectedValue(new Error(`body read failed with ${token}`));
+    fetchMock.mockResolvedValueOnce(failedResponse);
+
+    await expect(
+      client.create('equipe/projeto', 42, 'triage body'),
+    ).rejects.toThrow(new RegExp(`^(?!.*${token}).{1,500}$`));
+  });
 
   it('rejects a repository that is not owner/name', async () => {
     for (const repository of [
@@ -183,4 +201,27 @@ describe('GithubIssueCommentsHttpClient', () => {
       client.create('equipe/projeto', 42, 'triage body'),
     ).rejects.toThrow();
   });
+
+  it.each([
+    {
+      id: '   ',
+      html_url: 'https://github.com/equipe/projeto/issues/42#issuecomment-123',
+    },
+    { id: 123, html_url: 'mailto:leak@example.com' },
+  ])(
+    'rejects an unsafe successful GitHub comment response',
+    async (payload) => {
+      fetchMock.mockResolvedValueOnce(
+        response({
+          ...payload,
+          body: 'triage body',
+          created_at: '2026-12-22T13:00:00.000Z',
+        }),
+      );
+
+      await expect(
+        client.create('equipe/projeto', 42, 'triage body'),
+      ).rejects.toThrow();
+    },
+  );
 });

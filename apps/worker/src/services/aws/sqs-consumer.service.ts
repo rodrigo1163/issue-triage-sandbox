@@ -331,7 +331,7 @@ export class SqsConsumerService {
 
     if (result.status === 'FAILED') {
       this.logger.warn(
-        `Triage publication for ${triage.repository}#${triage.issueNumber}: publicationStatus=FAILED reason=${result.reason}`,
+        `Triage publication for ${triage.repository}#${triage.issueNumber}: publicationStatus=FAILED reason=${this.shortAnalysisError(result.reason)}`,
       );
       return;
     }
@@ -341,6 +341,12 @@ export class SqsConsumerService {
         `Triage publication for ${triage.repository}#${triage.issueNumber}: publicationStatus=PUBLISHED githubCommentId=${result.commentId}`,
       );
       return;
+    }
+
+    if (result.reason === 'IN_PROGRESS') {
+      throw new Error(
+        `Triage publication is already in progress for ${triage.repository}#${triage.issueNumber}; retry the SQS message`,
+      );
     }
 
     this.logger.log(
@@ -366,13 +372,15 @@ export class SqsConsumerService {
 
   private async handleLostTransition(eventId: string): Promise<void> {
     const current = await this.issueTriageRepository.findByEventId(eventId);
-    if (
-      current?.status === TriageStatus.HUMAN_REVIEW ||
-      current?.status === TriageStatus.ANALYZED
-    ) {
+    if (current?.status === TriageStatus.HUMAN_REVIEW) {
       this.logger.log(
         `Triage was finalized concurrently for ${current.repository}#${current.issueNumber}`,
       );
+      return;
+    }
+
+    if (current?.status === TriageStatus.ANALYZED) {
+      await this.publishTriage(current);
       return;
     }
 

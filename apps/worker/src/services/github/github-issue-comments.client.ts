@@ -25,8 +25,14 @@ export abstract class GithubIssueCommentsClient {
 }
 
 const githubIssueCommentSchema = z.object({
-  id: z.union([z.string().min(1), z.number().int().nonnegative()]),
-  html_url: z.url(),
+  id: z.union([
+    z
+      .string()
+      .trim()
+      .regex(/^[1-9]\d*$/),
+    z.number().int().positive(),
+  ]),
+  html_url: z.url({ protocol: /^https?$/ }),
   body: z.string(),
   created_at: z.iso.datetime(),
 });
@@ -130,7 +136,12 @@ export class GithubIssueCommentsHttpClient extends GithubIssueCommentsClient {
     }
 
     if (!response.ok) {
-      const responseText = await response.text();
+      let responseText: string;
+      try {
+        responseText = await response.text();
+      } catch (error) {
+        responseText = this.errorMessage(error);
+      }
       throw new GithubIssueCommentsError(
         this.boundedError(
           `GitHub API responded with ${response.status}: ${responseText}`,
@@ -182,8 +193,14 @@ export class GithubIssueCommentsHttpClient extends GithubIssueCommentsClient {
   private normalizeComment(
     comment: z.infer<typeof githubIssueCommentSchema>,
   ): GithubIssueComment {
+    const id = String(comment.id).trim();
+    const token = this.env.get('GITHUB_TOKEN');
+    if (id.includes(token) || comment.html_url.includes(token)) {
+      throw new Error('GitHub API returned a comment containing the token');
+    }
+
     return {
-      id: String(comment.id),
+      id,
       htmlUrl: comment.html_url,
       body: comment.body,
       createdAt: comment.created_at,

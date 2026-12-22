@@ -33,7 +33,14 @@ export default tseslint.config(
     },
   },
   {
-    files: ['**/*.spec.ts'],
+    files: [
+      'src/graph/**/*.spec.ts',
+      'src/services/ai/open-router.service.spec.ts',
+      'src/services/aws/sqs-consumer.service.spec.ts',
+      'src/services/github/github-issue-comments.client.spec.ts',
+      'src/services/triage/triage-publication.service.spec.ts',
+      'src/tools/project-catalog.tool.spec.ts',
+    ],
     rules: {
       '@typescript-eslint/no-unnecessary-type-assertion': 'off',
       '@typescript-eslint/no-unsafe-assignment': 'off',

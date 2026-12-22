@@ -38,6 +38,16 @@ export class IssueTriageRepository {
     });
   }
 
+  findPendingPublicationIds() {
+    return this.prisma.issueTriage.findMany({
+      where: {
+        status: TriageStatus.ANALYZED,
+        publicationStatus: PublicationStatus.PENDING,
+      },
+      select: { id: true },
+    });
+  }
+
   markHumanReview(
     id: string,
     reason: HumanReviewReason,
@@ -113,6 +123,20 @@ export class IssueTriageRepository {
         publicationClaimedAt: now,
         publicationAttempts: { increment: 1 },
         publicationError: null,
+      },
+    });
+  }
+
+  renewPublicationClaim(id: string, claimId: string, now: Date) {
+    return this.prisma.issueTriage.updateMany({
+      where: {
+        id,
+        status: TriageStatus.ANALYZED,
+        publicationStatus: PublicationStatus.PUBLISHING,
+        publicationClaimId: claimId,
+      },
+      data: {
+        publicationClaimedAt: now,
       },
     });
   }

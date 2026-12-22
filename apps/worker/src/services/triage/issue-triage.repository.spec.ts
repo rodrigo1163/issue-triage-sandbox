@@ -95,6 +95,24 @@ describe('IssueTriageRepository analysis persistence', () => {
     });
   });
 
+  it('finds analyzed pending publications for startup recovery', async () => {
+    const findMany = jest.fn().mockResolvedValue([{ id: 'triage-id' }]);
+    const repository = new IssueTriageRepository({
+      issueTriage: { findMany },
+    } as unknown as PrismaService);
+
+    await expect(repository.findPendingPublicationIds()).resolves.toEqual([
+      { id: 'triage-id' },
+    ]);
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        status: TriageStatus.ANALYZED,
+        publicationStatus: PublicationStatus.PENDING,
+      },
+      select: { id: true },
+    });
+  });
+
   it('claims a pending publication atomically', async () => {
     const updateMany = jest.fn().mockResolvedValue({ count: 1 });
     const repository = new IssueTriageRepository({
@@ -129,6 +147,26 @@ describe('IssueTriageRepository analysis persistence', () => {
         publicationAttempts: { increment: 1 },
         publicationError: null,
       },
+    });
+  });
+
+  it('renews an active publication claim atomically', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const repository = new IssueTriageRepository({
+      issueTriage: { updateMany },
+    } as unknown as PrismaService);
+    const claimedAt = new Date('2026-12-22T13:00:30.000Z');
+
+    await repository.renewPublicationClaim('triage-id', 'claim-id', claimedAt);
+
+    expect(updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'triage-id',
+        status: TriageStatus.ANALYZED,
+        publicationStatus: PublicationStatus.PUBLISHING,
+        publicationClaimId: 'claim-id',
+      },
+      data: { publicationClaimedAt: claimedAt },
     });
   });
 

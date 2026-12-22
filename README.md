@@ -127,6 +127,11 @@ passo persistidos. O marcador determinístico
 comentário existente sem criar outro. O campo `publicationStatus` registra
 `PENDING`, `PUBLISHING`, `PUBLISHED` ou `FAILED`.
 
+Na inicialização, o Worker também procura triagens antigas em
+`ANALYZED + PENDING` — incluídas no backfill da migration — e tenta publicá-las
+uma vez. Falhas ficam em `FAILED`; o retry agendado dessas falhas continua
+reservado para a atividade 4.
+
 ## Ferramenta controlada do catálogo
 
 O nó `identifyIntent` não recebe o catálogo diretamente no prompt. O harness

@@ -33,7 +33,9 @@ describe('TriagePublicationService', () => {
   ) {
     const issueTriageRepository = {
       findById: jest.fn().mockResolvedValue({ ...triage, ...triageOverrides }),
+      findPendingPublicationIds: jest.fn().mockResolvedValue([]),
       claimPublication: jest.fn().mockResolvedValue({ count: 1 }),
+      renewPublicationClaim: jest.fn().mockResolvedValue({ count: 1 }),
       markPublicationPublished: jest.fn().mockResolvedValue({ count: 1 }),
       markPublicationFailed: jest.fn().mockResolvedValue({ count: 1 }),
       ...repositoryOverrides,
@@ -43,7 +45,7 @@ describe('TriagePublicationService', () => {
       create: jest.fn().mockResolvedValue({
         id: 'comment-id',
         htmlUrl: 'https://github.com/equipe/projeto/issues/42#issuecomment-1',
-        body: 'created body',
+        body: 'created body\n<!-- issue-triage-assistant:v1:triage:triage-id -->',
         createdAt: '2026-12-22T13:00:00.000Z',
       }),
       ...clientOverrides,
@@ -172,6 +174,25 @@ describe('TriagePublicationService', () => {
     expect(githubIssueCommentsClient.list).not.toHaveBeenCalled();
   });
 
+  it('publishes backfilled pending triages when the worker starts', async () => {
+    const { service, issueTriageRepository, githubIssueCommentsClient } =
+      buildService(
+        {},
+        {
+          findPendingPublicationIds: jest
+            .fn()
+            .mockResolvedValue([{ id: triage.id }]),
+        },
+      );
+
+    await service.onModuleInit();
+
+    expect(
+      issueTriageRepository.findPendingPublicationIds,
+    ).toHaveBeenCalledWith();
+    expect(githubIssueCommentsClient.create).toHaveBeenCalledTimes(1);
+  });
+
   it('returns ALREADY_FAILED without retrying automatically', async () => {
     const { service, issueTriageRepository, githubIssueCommentsClient } =
       buildService({ publicationStatus: PublicationStatus.FAILED });
@@ -256,6 +277,68 @@ describe('TriagePublicationService', () => {
     expect(
       issueTriageRepository.markPublicationPublished,
     ).not.toHaveBeenCalled();
+  });
+
+  it('does not create a comment after the publication claim is lost during listing', async () => {
+    const { service, issueTriageRepository, githubIssueCommentsClient } =
+      buildService(
+        {},
+        { renewPublicationClaim: jest.fn().mockResolvedValue({ count: 0 }) },
+      );
+
+    await expect(service.publishIfPending(triage.id)).rejects.toThrow(
+      'Publication claim',
+    );
+    expect(githubIssueCommentsClient.create).not.toHaveBeenCalled();
+    expect(issueTriageRepository.markPublicationFailed).not.toHaveBeenCalled();
+  });
+
+  it('marks a created comment as failed when the response does not contain its marker', async () => {
+    const { service, issueTriageRepository } = buildService(
+      {},
+      {},
+      {
+        create: jest.fn().mockResolvedValue({
+          id: 'comment-id',
+          htmlUrl: 'https://github.com/equipe/projeto/issues/42#issuecomment-1',
+          body: 'comment without the deterministic marker',
+          createdAt: '2026-12-22T13:00:00.000Z',
+        }),
+      },
+    );
+
+    await expect(service.publishIfPending(triage.id)).resolves.toMatchObject({
+      status: 'FAILED',
+      reason: expect.stringContaining('marker'),
+    });
+    expect(
+      issueTriageRepository.markPublicationPublished,
+    ).not.toHaveBeenCalled();
+    expect(issueTriageRepository.markPublicationFailed).toHaveBeenCalled();
+  });
+
+  it('fails closed when an existing comment repeats the deterministic marker', async () => {
+    const existing = markedComment('malformed-comment');
+    const { service, issueTriageRepository, githubIssueCommentsClient } =
+      buildService(
+        {},
+        {},
+        {
+          list: jest.fn().mockResolvedValue([
+            {
+              ...existing,
+              body: `${existing.body}\n${existing.body}`,
+            },
+          ]),
+        },
+      );
+
+    await expect(service.publishIfPending(triage.id)).resolves.toMatchObject({
+      status: 'FAILED',
+      reason: expect.stringContaining('exactly once'),
+    });
+    expect(githubIssueCommentsClient.create).not.toHaveBeenCalled();
+    expect(issueTriageRepository.markPublicationFailed).toHaveBeenCalled();
   });
 
   it('does not hide a failure to persist the publication state', async () => {

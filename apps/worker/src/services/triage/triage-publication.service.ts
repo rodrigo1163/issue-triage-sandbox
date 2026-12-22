@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, OnModuleInit } from '@nestjs/common';
 import { PublicationStatus, TriageStatus } from '@prisma/client';
 import {
   GithubIssueCommentsClient,
@@ -27,12 +27,27 @@ export type PublicationResult =
       reason: string;
     };
 
+class PublicationClaimLostError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PublicationClaimLostError';
+  }
+}
+
 @Injectable()
-export class TriagePublicationService {
+export class TriagePublicationService implements OnModuleInit {
   constructor(
     private readonly issueTriageRepository: IssueTriageRepository,
     private readonly githubIssueCommentsClient: GithubIssueCommentsClient,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    const pendingTriages =
+      await this.issueTriageRepository.findPendingPublicationIds();
+    for (const triage of pendingTriages) {
+      await this.publishIfPending(triage.id);
+    }
+  }
 
   async publishIfPending(triageId: string): Promise<PublicationResult> {
     const triage = await this.issueTriageRepository.findById(triageId);
@@ -78,13 +93,14 @@ export class TriagePublicationService {
 
     let comment: GithubIssueComment;
     let duplicate = false;
+    let rendered: ReturnType<typeof renderTriageComment>;
     try {
       const category = triage.category;
       if (!category) {
         throw new Error('category must be a non-empty value');
       }
 
-      const rendered = renderTriageComment({
+      rendered = renderTriageComment({
         triageId: triage.id,
         category,
         summary: triage.summary,
@@ -99,16 +115,49 @@ export class TriagePublicationService {
       );
 
       if (existing) {
+        if (this.countMarkerOccurrences(existing.body, rendered.marker) !== 1) {
+          throw new Error(
+            `Existing GitHub comment must contain the triage marker exactly once`,
+          );
+        }
         comment = existing;
         duplicate = true;
       } else {
-        comment = await this.githubIssueCommentsClient.create(
-          triage.repository,
-          triage.issueNumber,
-          rendered.body,
+        const renewed = await this.issueTriageRepository.renewPublicationClaim(
+          triage.id,
+          claimId,
+          new Date(),
         );
+        if (renewed.count === 0) {
+          throw new PublicationClaimLostError(
+            `Publication claim lost before creating a GitHub comment for triage ${triage.id}`,
+          );
+        }
+
+        try {
+          comment = await this.githubIssueCommentsClient.create(
+            triage.repository,
+            triage.issueNumber,
+            rendered.body,
+          );
+        } catch (error) {
+          return this.persistFailureOrThrow(triage.id, claimId, error);
+        }
+
+        if (this.countMarkerOccurrences(comment.body, rendered.marker) !== 1) {
+          return this.persistFailureOrThrow(
+            triage.id,
+            claimId,
+            new Error(
+              'GitHub comment response must contain the triage marker exactly once',
+            ),
+          );
+        }
       }
     } catch (error) {
+      if (error instanceof PublicationClaimLostError) {
+        throw error;
+      }
       return this.persistFailureOrThrow(triage.id, claimId, error);
     }
 
@@ -124,12 +173,16 @@ export class TriagePublicationService {
 
     if (persisted.count === 0) {
       const current = await this.issueTriageRepository.findById(triage.id);
-      if (current?.publicationStatus === PublicationStatus.PUBLISHED) {
+      if (
+        current?.publicationStatus === PublicationStatus.PUBLISHED &&
+        current.githubCommentId &&
+        current.githubCommentUrl
+      ) {
         return {
           status: 'PUBLISHED',
-          commentId: comment.id,
-          commentUrl: comment.htmlUrl,
-          duplicate,
+          commentId: current.githubCommentId,
+          commentUrl: current.githubCommentUrl,
+          duplicate: true,
         };
       }
 
@@ -169,5 +222,9 @@ export class TriagePublicationService {
   private normalizedError(error: unknown): string {
     const message = error instanceof Error ? error.message : String(error);
     return message.replace(/\s+/g, ' ').trim().slice(0, 500);
+  }
+
+  private countMarkerOccurrences(body: string, marker: string): number {
+    return body.split(marker).length - 1;
   }
 }
