@@ -38,12 +38,33 @@ export class IssueTriageRepository {
     });
   }
 
-  findPendingPublicationIds() {
+  private claimablePublication(
+    staleBefore: Date,
+  ): Prisma.IssueTriageWhereInput {
+    return {
+      status: TriageStatus.ANALYZED,
+      OR: [
+        { publicationStatus: PublicationStatus.PENDING },
+        {
+          publicationStatus: PublicationStatus.PUBLISHING,
+          publicationClaimedAt: { lt: staleBefore },
+        },
+      ],
+    };
+  }
+
+  findRecoverablePublicationIds(
+    staleBefore: Date,
+    limit: number,
+    afterId?: string,
+  ) {
     return this.prisma.issueTriage.findMany({
       where: {
-        status: TriageStatus.ANALYZED,
-        publicationStatus: PublicationStatus.PENDING,
+        ...this.claimablePublication(staleBefore),
+        ...(afterId ? { id: { gt: afterId } } : {}),
       },
+      orderBy: { id: 'asc' },
+      take: limit,
       select: { id: true },
     });
   }
@@ -106,17 +127,7 @@ export class IssueTriageRepository {
 
   claimPublication(id: string, claimId: string, now: Date, staleBefore: Date) {
     return this.prisma.issueTriage.updateMany({
-      where: {
-        id,
-        status: TriageStatus.ANALYZED,
-        OR: [
-          { publicationStatus: PublicationStatus.PENDING },
-          {
-            publicationStatus: PublicationStatus.PUBLISHING,
-            publicationClaimedAt: { lt: staleBefore },
-          },
-        ],
-      },
+      where: { id, ...this.claimablePublication(staleBefore) },
       data: {
         publicationStatus: PublicationStatus.PUBLISHING,
         publicationClaimId: claimId,

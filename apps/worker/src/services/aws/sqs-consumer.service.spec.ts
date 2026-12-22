@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { HumanReviewReason, TriageStatus } from '@prisma/client';
 import { SqsConsumerService } from './sqs-consumer.service';
 import type { IssueTriageRepository } from '../triage/issue-triage.repository.js';
@@ -319,7 +320,8 @@ describe('SqsConsumerService analysis decisions', () => {
     expect(triagePublicationService.publishIfPending).not.toHaveBeenCalled();
   });
 
-  it('does not rerun analysis when publication returns FAILED', async () => {
+  it('logs FAILED without copying publication details or rerunning analysis', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
     const { service, triageGraphService, issueTriageRepository } = buildService(
       {
         findByEventId: jest.fn().mockResolvedValue({
@@ -330,15 +332,25 @@ describe('SqsConsumerService analysis decisions', () => {
       {
         publishIfPending: jest.fn().mockResolvedValue({
           status: 'FAILED',
-          reason: 'GitHub API responded with 403',
+          reason:
+            'GitHub API responded with 403: {"message":"private details"}',
         }),
       },
     );
 
-    await service.handleMessage(message());
+    try {
+      await service.handleMessage(message());
 
-    expect(triageGraphService.analyze).not.toHaveBeenCalled();
-    expect(issueTriageRepository.markAnalyzed).not.toHaveBeenCalled();
+      expect(warn.mock.calls).toEqual([
+        [
+          'Triage publication for equipe/projeto-teste#42: publicationStatus=FAILED',
+        ],
+      ]);
+      expect(triageGraphService.analyze).not.toHaveBeenCalled();
+      expect(issueTriageRepository.markAnalyzed).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('publishes after another consumer won the analysis transition', async () => {

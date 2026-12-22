@@ -83,6 +83,21 @@ describe('renderTriageComment', () => {
     expect(rendered.body).not.toContain('<script>');
   });
 
+  it('escapes setext headings and ordered lists after normalizing line endings', () => {
+    const { body } = renderTriageComment({
+      triageId: 'triage-lines',
+      category: 'BUG',
+      summary: 'Título\r\n===\rSubtítulo\n---',
+      nextStep: 'Passos\r1. Primeiro\r\n  2) Segundo\n3.\r4.5',
+    });
+
+    expect(body).toContain('> Título\n> \\=\\=\\=\n> Subtítulo\n> \\-\\-\\-');
+    expect(body).toContain(
+      '> Passos\n> 1\\. Primeiro\n>   2\\) Segundo\n> 3\\.\n> 4.5',
+    );
+    expect(body).not.toContain('\r');
+  });
+
   it('rejects an empty triage id, summary, or next step', () => {
     const validInput: TriageCommentInput = {
       triageId: 'triage-id',

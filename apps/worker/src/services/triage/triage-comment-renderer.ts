@@ -27,21 +27,14 @@ function escapeMarkdownAndHtml(value: string): string {
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('\\', '\\\\')
-    .replace(/([`*_{}[\]()#+\-!|~])/g, '\\$1')
-    .replace(/(^|\n)(\s*\d+)\.(?=\s)/g, '$1$2\\.');
+    .replace(/([`*_{}[\]()#+\-!|~=])/g, '\\$1')
+    .replace(/^([ \t]*\d+)\.(?=[ \t]|$)/, '$1\\.');
 }
 
-function renderBlockquote(value: string, marker: string): string {
-  const escapedValue = escapeMarkdownAndHtml(value);
-  const markerSafeValue = escapedValue.replaceAll(
-    marker,
-    marker.replace('<', '&lt;').replace('>', '&gt;'),
-  );
-
-  return markerSafeValue
-    .replace(/\r\n?|\n/g, '\n')
-    .split('\n')
-    .map((line) => `> ${line}`)
+function renderBlockquote(value: string): string {
+  return value
+    .split(/\r\n?|\n/)
+    .map((line) => `> ${escapeMarkdownAndHtml(line)}`)
     .join('\n');
 }
 
@@ -60,11 +53,11 @@ export function renderTriageComment(
     '',
     '**Resumo**',
     '',
-    renderBlockquote(summary, marker),
+    renderBlockquote(summary),
     '',
     '**Próximo passo**',
     '',
-    renderBlockquote(nextStep, marker),
+    renderBlockquote(nextStep),
     '',
     marker,
   ].join('\n');

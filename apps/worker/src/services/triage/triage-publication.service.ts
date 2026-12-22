@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, OnModuleInit } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import { PublicationStatus, TriageStatus } from '@prisma/client';
 import {
   GithubIssueCommentsClient,
@@ -9,6 +14,10 @@ import { IssueTriageRepository } from './issue-triage.repository.js';
 import { renderTriageComment } from './triage-comment-renderer.js';
 
 export const PUBLICATION_CLAIM_TTL_MS = 60_000;
+const RECOVERY_BATCH_SIZE = 5;
+const RECOVERY_BATCH_DELAY_MS = 1_000;
+// A lease is reclaimable only when strictly older than the TTL.
+const RECOVERY_SCAN_DELAY_MS = PUBLICATION_CLAIM_TTL_MS + 1;
 
 export type PublicationResult =
   | {
@@ -35,18 +44,69 @@ class PublicationClaimLostError extends Error {
 }
 
 @Injectable()
-export class TriagePublicationService implements OnModuleInit {
+export class TriagePublicationService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(TriagePublicationService.name);
+  private recoveryTimer?: NodeJS.Timeout;
+  private recovery?: Promise<void>;
+  private stopping = false;
+
   constructor(
     private readonly issueTriageRepository: IssueTriageRepository,
     private readonly githubIssueCommentsClient: GithubIssueCommentsClient,
   ) {}
 
-  async onModuleInit(): Promise<void> {
-    const pendingTriages =
-      await this.issueTriageRepository.findPendingPublicationIds();
-    for (const triage of pendingTriages) {
-      await this.publishIfPending(triage.id);
-    }
+  onModuleInit(): void {
+    this.startRecovery();
+  }
+
+  onModuleDestroy(): Promise<void> | undefined {
+    this.stopping = true;
+    clearTimeout(this.recoveryTimer);
+    return this.recovery;
+  }
+
+  private startRecovery(afterId?: string): void {
+    this.recovery = this.recoverBatch(afterId).catch(() => {
+      this.logger.error('Could not scan triages for publication recovery');
+      this.scheduleRecovery();
+    });
+  }
+
+  private scheduleRecovery(afterId?: string): void {
+    if (this.stopping) return;
+
+    this.recoveryTimer = setTimeout(
+      () => this.startRecovery(afterId),
+      afterId ? RECOVERY_BATCH_DELAY_MS : RECOVERY_SCAN_DELAY_MS,
+    );
+    this.recoveryTimer.unref();
+  }
+
+  private async recoverBatch(afterId?: string): Promise<void> {
+    const candidates =
+      await this.issueTriageRepository.findRecoverablePublicationIds(
+        new Date(Date.now() - PUBLICATION_CLAIM_TTL_MS),
+        RECOVERY_BATCH_SIZE,
+        afterId,
+      );
+    if (this.stopping) return;
+
+    await Promise.all(
+      candidates.map(async ({ id }) => {
+        try {
+          await this.publishIfPending(id);
+        } catch {
+          this.logger.error(`Could not recover publication for triage ${id}`);
+        }
+      }),
+    );
+
+    // Move past failed rows too. A new scan revisits them and expired leases.
+    this.scheduleRecovery(
+      candidates.length === RECOVERY_BATCH_SIZE
+        ? candidates.at(-1)?.id
+        : undefined,
+    );
   }
 
   async publishIfPending(triageId: string): Promise<PublicationResult> {
@@ -91,8 +151,7 @@ export class TriagePublicationService implements OnModuleInit {
       return { status: 'SKIPPED', reason: 'IN_PROGRESS' };
     }
 
-    let comment: GithubIssueComment;
-    let duplicate = false;
+    let comment: GithubIssueComment | undefined;
     let rendered: ReturnType<typeof renderTriageComment>;
     try {
       const category = triage.category;
@@ -110,55 +169,43 @@ export class TriagePublicationService implements OnModuleInit {
         triage.repository,
         triage.issueNumber,
       );
-      const existing = comments.find((candidate) =>
+      comment = comments.find((candidate) =>
         candidate.body.includes(rendered.marker),
       );
-
-      if (existing) {
-        if (this.countMarkerOccurrences(existing.body, rendered.marker) !== 1) {
-          throw new Error(
-            `Existing GitHub comment must contain the triage marker exactly once`,
-          );
-        }
-        comment = existing;
-        duplicate = true;
-      } else {
-        const renewed = await this.issueTriageRepository.renewPublicationClaim(
-          triage.id,
-          claimId,
-          new Date(),
-        );
-        if (renewed.count === 0) {
-          throw new PublicationClaimLostError(
-            `Publication claim lost before creating a GitHub comment for triage ${triage.id}`,
-          );
-        }
-
-        try {
-          comment = await this.githubIssueCommentsClient.create(
-            triage.repository,
-            triage.issueNumber,
-            rendered.body,
-          );
-        } catch (error) {
-          return this.persistFailureOrThrow(triage.id, claimId, error);
-        }
-
-        if (this.countMarkerOccurrences(comment.body, rendered.marker) !== 1) {
-          return this.persistFailureOrThrow(
-            triage.id,
-            claimId,
-            new Error(
-              'GitHub comment response must contain the triage marker exactly once',
-            ),
-          );
-        }
-      }
     } catch (error) {
-      if (error instanceof PublicationClaimLostError) {
-        throw error;
-      }
       return this.persistFailureOrThrow(triage.id, claimId, error);
+    }
+
+    const duplicate = comment !== undefined;
+    if (!comment) {
+      const renewed = await this.issueTriageRepository.renewPublicationClaim(
+        triage.id,
+        claimId,
+        new Date(),
+      );
+      if (renewed.count === 0) {
+        throw new PublicationClaimLostError(
+          `Publication claim lost before creating a GitHub comment for triage ${triage.id}`,
+        );
+      }
+
+      try {
+        comment = await this.githubIssueCommentsClient.create(
+          triage.repository,
+          triage.issueNumber,
+          rendered.body,
+        );
+      } catch (error) {
+        return this.persistFailureOrThrow(triage.id, claimId, error);
+      }
+    }
+
+    if (this.countMarkerOccurrences(comment.body, rendered.marker) !== 1) {
+      return this.persistFailureOrThrow(
+        triage.id,
+        claimId,
+        new Error('GitHub comment must contain the triage marker exactly once'),
+      );
     }
 
     const persisted = await this.issueTriageRepository.markPublicationPublished(

@@ -34,18 +34,40 @@ export default tseslint.config(
   },
   {
     files: [
-      'src/graph/**/*.spec.ts',
+      'src/graph/graph.spec.ts',
+      'src/graph/nodes/identifyIntentNode.spec.ts',
+      'src/graph/nodes/specialistNodes.spec.ts',
+    ],
+    rules: {
+      '@typescript-eslint/no-unnecessary-type-assertion': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+    },
+  },
+  {
+    files: ['src/graph/graph.spec.ts'],
+    rules: {
+      '@typescript-eslint/require-await': 'off',
+    },
+  },
+  {
+    files: [
+      'src/graph/nodes/identifyIntentNode.spec.ts',
+      'src/graph/nodes/specialistNodes.spec.ts',
       'src/services/ai/open-router.service.spec.ts',
+      'src/services/triage/triage-publication.service.spec.ts',
+    ],
+    rules: {
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+    },
+  },
+  {
+    files: [
       'src/services/aws/sqs-consumer.service.spec.ts',
       'src/services/github/github-issue-comments.client.spec.ts',
       'src/services/triage/triage-publication.service.spec.ts',
       'src/tools/project-catalog.tool.spec.ts',
     ],
     rules: {
-      '@typescript-eslint/no-unnecessary-type-assertion': 'off',
-      '@typescript-eslint/no-unsafe-assignment': 'off',
-      '@typescript-eslint/no-unsafe-member-access': 'off',
-      '@typescript-eslint/require-await': 'off',
       '@typescript-eslint/unbound-method': 'off',
     },
   },

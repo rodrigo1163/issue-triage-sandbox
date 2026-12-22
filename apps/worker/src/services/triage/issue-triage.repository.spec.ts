@@ -95,20 +95,30 @@ describe('IssueTriageRepository analysis persistence', () => {
     });
   });
 
-  it('finds analyzed pending publications for startup recovery', async () => {
+  it('pages only analyzed pending or expired publishing claims for recovery', async () => {
     const findMany = jest.fn().mockResolvedValue([{ id: 'triage-id' }]);
     const repository = new IssueTriageRepository({
       issueTriage: { findMany },
     } as unknown as PrismaService);
 
-    await expect(repository.findPendingPublicationIds()).resolves.toEqual([
-      { id: 'triage-id' },
-    ]);
+    const staleBefore = new Date('2026-12-22T12:59:00.000Z');
+    await expect(
+      repository.findRecoverablePublicationIds(staleBefore, 5, 'previous-id'),
+    ).resolves.toEqual([{ id: 'triage-id' }]);
     expect(findMany).toHaveBeenCalledWith({
       where: {
+        id: { gt: 'previous-id' },
         status: TriageStatus.ANALYZED,
-        publicationStatus: PublicationStatus.PENDING,
+        OR: [
+          { publicationStatus: PublicationStatus.PENDING },
+          {
+            publicationStatus: PublicationStatus.PUBLISHING,
+            publicationClaimedAt: { lt: staleBefore },
+          },
+        ],
       },
+      orderBy: { id: 'asc' },
+      take: 5,
       select: { id: true },
     });
   });

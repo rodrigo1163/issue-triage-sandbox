@@ -162,12 +162,29 @@ describe('GithubIssueCommentsHttpClient', () => {
     },
   );
 
-  it('sanitizes a response body read failure without leaking the token', async () => {
-    const failedResponse = response('ignored', 500);
-    jest
-      .mocked(failedResponse.text)
-      .mockRejectedValue(new Error(`body read failed with ${token}`));
+  it('reports only the HTTP status for a short GitHub error body', async () => {
+    const failedResponse = response({ message: 'private repo details' }, 403);
     fetchMock.mockResolvedValueOnce(failedResponse);
+
+    await expect(client.list('equipe/projeto', 42)).rejects.toThrow(
+      /^GitHub API responded with 403$/,
+    );
+    expect(failedResponse.text).not.toHaveBeenCalled();
+    expect(failedResponse.json).not.toHaveBeenCalled();
+  });
+
+  it('omits response excerpts from JSON parser errors', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('private repo details'));
+
+    await expect(client.list('equipe/projeto', 42)).rejects.toThrow(
+      /^GitHub API returned invalid JSON$/,
+    );
+  });
+
+  it('redacts the token and bounds transport errors', async () => {
+    fetchMock.mockRejectedValueOnce(
+      new Error(`connection failed with ${token} ${'x'.repeat(600)}`),
+    );
 
     await expect(
       client.create('equipe/projeto', 42, 'triage body'),
@@ -188,18 +205,17 @@ describe('GithubIssueCommentsHttpClient', () => {
   });
 
   it('rejects a malformed successful GitHub comment response', async () => {
-    fetchMock.mockResolvedValueOnce(
-      response({
-        id: 123,
-        html_url: 'not-a-url',
-        body: 'triage body',
-        created_at: 'not-a-date',
-      }),
-    );
+    const malformed = { ...comment(123), html_url: 'not-a-url' };
+    fetchMock
+      .mockResolvedValueOnce(response(malformed))
+      .mockResolvedValueOnce(response([malformed]));
 
     await expect(
       client.create('equipe/projeto', 42, 'triage body'),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/^GitHub API returned an invalid comment response$/);
+    await expect(client.list('equipe/projeto', 42)).rejects.toThrow(
+      /^GitHub API returned an invalid comments response$/,
+    );
   });
 
   it.each([

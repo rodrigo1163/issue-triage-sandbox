@@ -331,7 +331,7 @@ export class SqsConsumerService {
 
     if (result.status === 'FAILED') {
       this.logger.warn(
-        `Triage publication for ${triage.repository}#${triage.issueNumber}: publicationStatus=FAILED reason=${this.shortAnalysisError(result.reason)}`,
+        `Triage publication for ${triage.repository}#${triage.issueNumber}: publicationStatus=FAILED`,
       );
       return;
     }

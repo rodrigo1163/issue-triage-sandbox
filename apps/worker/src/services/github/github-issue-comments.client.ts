@@ -136,15 +136,11 @@ export class GithubIssueCommentsHttpClient extends GithubIssueCommentsClient {
     }
 
     if (!response.ok) {
-      let responseText: string;
-      try {
-        responseText = await response.text();
-      } catch (error) {
-        responseText = this.errorMessage(error);
-      }
+      // Discard the stream without copying GitHub's response into publicationError.
+      await response.body?.cancel().catch(() => undefined);
       throw new GithubIssueCommentsError(
         this.boundedError(
-          `GitHub API responded with ${response.status}: ${responseText}`,
+          `GitHub API responded with ${response.status}`,
           token,
         ),
       );
@@ -152,13 +148,8 @@ export class GithubIssueCommentsHttpClient extends GithubIssueCommentsClient {
 
     try {
       return await response.json();
-    } catch (error) {
-      throw new GithubIssueCommentsError(
-        this.boundedError(
-          `GitHub API returned invalid JSON: ${this.errorMessage(error)}`,
-          token,
-        ),
-      );
+    } catch {
+      throw new GithubIssueCommentsError('GitHub API returned invalid JSON');
     }
   }
 
@@ -167,12 +158,9 @@ export class GithubIssueCommentsHttpClient extends GithubIssueCommentsClient {
       return githubIssueCommentsSchema
         .parse(payload)
         .map((comment) => this.normalizeComment(comment));
-    } catch (error) {
+    } catch {
       throw new GithubIssueCommentsError(
-        this.boundedError(
-          `GitHub API returned an invalid comments response: ${this.errorMessage(error)}`,
-          this.env.get('GITHUB_TOKEN'),
-        ),
+        'GitHub API returned an invalid comments response',
       );
     }
   }
@@ -180,12 +168,9 @@ export class GithubIssueCommentsHttpClient extends GithubIssueCommentsClient {
   private parseComment(payload: unknown): GithubIssueComment {
     try {
       return this.normalizeComment(githubIssueCommentSchema.parse(payload));
-    } catch (error) {
+    } catch {
       throw new GithubIssueCommentsError(
-        this.boundedError(
-          `GitHub API returned an invalid comment response: ${this.errorMessage(error)}`,
-          this.env.get('GITHUB_TOKEN'),
-        ),
+        'GitHub API returned an invalid comment response',
       );
     }
   }

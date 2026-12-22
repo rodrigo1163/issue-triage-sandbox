@@ -1,10 +1,15 @@
+import { Logger } from '@nestjs/common';
 import { PublicationStatus, TriageStatus } from '@prisma/client';
 import type {
   GithubIssueComment,
   GithubIssueCommentsClient,
 } from '../github/github-issue-comments.client.js';
 import type { IssueTriageRepository } from './issue-triage.repository.js';
-import { TriagePublicationService } from './triage-publication.service';
+import {
+  PUBLICATION_CLAIM_TTL_MS,
+  TriagePublicationService,
+  type PublicationResult,
+} from './triage-publication.service';
 import { renderTriageComment } from './triage-comment-renderer';
 
 jest.mock(
@@ -33,7 +38,7 @@ describe('TriagePublicationService', () => {
   ) {
     const issueTriageRepository = {
       findById: jest.fn().mockResolvedValue({ ...triage, ...triageOverrides }),
-      findPendingPublicationIds: jest.fn().mockResolvedValue([]),
+      findRecoverablePublicationIds: jest.fn().mockResolvedValue([]),
       claimPublication: jest.fn().mockResolvedValue({ count: 1 }),
       renewPublicationClaim: jest.fn().mockResolvedValue({ count: 1 }),
       markPublicationPublished: jest.fn().mockResolvedValue({ count: 1 }),
@@ -174,23 +179,188 @@ describe('TriagePublicationService', () => {
     expect(githubIssueCommentsClient.list).not.toHaveBeenCalled();
   });
 
-  it('publishes backfilled pending triages when the worker starts', async () => {
-    const { service, issueTriageRepository, githubIssueCommentsClient } =
-      buildService(
+  describe('background publication recovery', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+      jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+      jest.useRealTimers();
+    });
+
+    it.each([0, PUBLICATION_CLAIM_TTL_MS + 1])(
+      'recovers the original POST after confirmation fails and the worker restarts %i ms later without SQS',
+      async (restartDelay) => {
+        let claimedAt: Date | undefined;
+        const comments: GithubIssueComment[] = [];
+        const databaseError = new Error('confirmation unavailable');
+        const claimPublication = jest.fn(
+          (_id: string, _claimId: string, now: Date) => {
+            claimedAt = now;
+            return Promise.resolve({ count: 1 });
+          },
+        );
+        const markPublicationPublished = jest
+          .fn()
+          .mockRejectedValueOnce(databaseError)
+          .mockResolvedValue({ count: 1 });
+        const { service, issueTriageRepository, githubIssueCommentsClient } =
+          buildService(
+            {},
+            {
+              findById: jest.fn(() =>
+                Promise.resolve(
+                  claimedAt
+                    ? {
+                        ...triage,
+                        publicationStatus: PublicationStatus.PUBLISHING,
+                        publicationClaimedAt: claimedAt,
+                      }
+                    : triage,
+                ),
+              ),
+              findRecoverablePublicationIds: jest.fn((staleBefore: Date) =>
+                Promise.resolve(
+                  !claimedAt || claimedAt < staleBefore
+                    ? [{ id: triage.id }]
+                    : [],
+                ),
+              ),
+              claimPublication,
+              markPublicationPublished,
+            },
+            {
+              list: jest.fn(() => Promise.resolve(comments)),
+              create: jest.fn((_repo: string, _issue: number, body: string) => {
+                const created = { ...markedComment('123'), body };
+                comments.push(created);
+                return Promise.resolve(created);
+              }),
+            },
+          );
+
+        await expect(service.publishIfPending(triage.id)).rejects.toBe(
+          databaseError,
+        );
+        expect(comments).toHaveLength(1);
+        expect(claimPublication).toHaveBeenCalledTimes(1);
+        await jest.advanceTimersByTimeAsync(restartDelay);
+
+        const restarted = new TriagePublicationService(
+          issueTriageRepository,
+          githubIssueCommentsClient,
+        );
+        restarted.onModuleInit();
+        await jest.advanceTimersByTimeAsync(0);
+        if (restartDelay === 0) {
+          await jest.advanceTimersByTimeAsync(PUBLICATION_CLAIM_TTL_MS);
+          expect(claimPublication).toHaveBeenCalledTimes(1);
+          await jest.advanceTimersByTimeAsync(1);
+        }
+
+        expect(claimPublication).toHaveBeenCalledTimes(2);
+        const secondClaim = claimPublication.mock.calls[1][1];
+        expect(secondClaim).not.toBe(claimPublication.mock.calls[0][1]);
+        expect(githubIssueCommentsClient.list).toHaveBeenCalledTimes(2);
+        expect(githubIssueCommentsClient.create).toHaveBeenCalledTimes(1);
+        expect(markPublicationPublished).toHaveBeenLastCalledWith(
+          triage.id,
+          secondClaim,
+          { commentId: '123', commentUrl: comments[0].htmlUrl },
+          expect.any(Date),
+        );
+        expect(
+          issueTriageRepository.markPublicationFailed,
+        ).not.toHaveBeenCalled();
+        await restarted.onModuleDestroy();
+      },
+    );
+
+    it('publishes a backfilled triage even if another candidate fails', async () => {
+      const { service, issueTriageRepository, githubIssueCommentsClient } =
+        buildService(
+          {},
+          {
+            findRecoverablePublicationIds: jest
+              .fn()
+              .mockResolvedValue([{ id: 'unavailable' }, { id: triage.id }]),
+            findById: jest
+              .fn()
+              .mockRejectedValueOnce(new Error('database unavailable'))
+              .mockResolvedValue(triage),
+          },
+        );
+
+      service.onModuleInit();
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(issueTriageRepository.findById).toHaveBeenCalledWith(triage.id);
+      expect(githubIssueCommentsClient.create).toHaveBeenCalledTimes(1);
+      expect(
+        issueTriageRepository.markPublicationPublished,
+      ).toHaveBeenCalledTimes(1);
+      expect(
+        issueTriageRepository.markPublicationFailed,
+      ).not.toHaveBeenCalled();
+      await service.onModuleDestroy();
+    });
+
+    it('keeps startup available and retries a rejected scan without leaking a rejection', async () => {
+      const findRecoverablePublicationIds = jest
+        .fn()
+        .mockRejectedValueOnce(new Error('database unavailable'))
+        .mockResolvedValue([{ id: triage.id }]);
+      const { service, githubIssueCommentsClient } = buildService(
         {},
-        {
-          findPendingPublicationIds: jest
-            .fn()
-            .mockResolvedValue([{ id: triage.id }]),
-        },
+        { findRecoverablePublicationIds },
       );
 
-    await service.onModuleInit();
+      service.onModuleInit();
+      await jest.advanceTimersByTimeAsync(PUBLICATION_CLAIM_TTL_MS + 1);
 
-    expect(
-      issueTriageRepository.findPendingPublicationIds,
-    ).toHaveBeenCalledWith();
-    expect(githubIssueCommentsClient.create).toHaveBeenCalledTimes(1);
+      expect(findRecoverablePublicationIds).toHaveBeenCalledTimes(2);
+      expect(githubIssueCommentsClient.create).toHaveBeenCalledTimes(1);
+      await service.onModuleDestroy();
+      await jest.advanceTimersByTimeAsync(2 * PUBLICATION_CLAIM_TTL_MS);
+      expect(findRecoverablePublicationIds).toHaveBeenCalledTimes(2);
+    });
+
+    it('returns immediately and waits for a bounded batch before paging past failed rows', async () => {
+      const firstPage = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id }));
+      const findRecoverablePublicationIds = jest
+        .fn()
+        .mockResolvedValueOnce(firstPage)
+        .mockResolvedValueOnce([{ id: 'f' }])
+        .mockResolvedValue([]);
+      const { service } = buildService({}, { findRecoverablePublicationIds });
+      let finish!: (result: PublicationResult) => void;
+      const slowAttempt = new Promise<PublicationResult>((resolve) => {
+        finish = resolve;
+      });
+      const publish = jest
+        .spyOn(service, 'publishIfPending')
+        .mockReturnValueOnce(slowAttempt)
+        .mockRejectedValueOnce(new Error('failed to claim'))
+        .mockResolvedValue({ status: 'SKIPPED', reason: 'IN_PROGRESS' });
+
+      expect(service.onModuleInit()).toBeUndefined();
+      await jest.advanceTimersByTimeAsync(2 * PUBLICATION_CLAIM_TTL_MS);
+      expect(findRecoverablePublicationIds).toHaveBeenCalledTimes(1);
+      expect(publish).toHaveBeenCalledTimes(5);
+
+      finish({ status: 'SKIPPED', reason: 'IN_PROGRESS' });
+      await jest.advanceTimersByTimeAsync(1_000);
+      expect(findRecoverablePublicationIds).toHaveBeenNthCalledWith(
+        2,
+        expect.any(Date),
+        5,
+        'e',
+      );
+      expect(publish).toHaveBeenLastCalledWith('f');
+      await service.onModuleDestroy();
+    });
   });
 
   it('returns ALREADY_FAILED without retrying automatically', async () => {
@@ -277,6 +447,22 @@ describe('TriagePublicationService', () => {
     expect(
       issueTriageRepository.markPublicationPublished,
     ).not.toHaveBeenCalled();
+  });
+
+  it('propagates a claim renewal database error for redelivery without posting or marking FAILED', async () => {
+    const databaseError = new Error('renewal unavailable');
+    const { service, issueTriageRepository, githubIssueCommentsClient } =
+      buildService(
+        {},
+        { renewPublicationClaim: jest.fn().mockRejectedValue(databaseError) },
+      );
+
+    await expect(service.publishIfPending(triage.id)).rejects.toBe(
+      databaseError,
+    );
+    expect(githubIssueCommentsClient.list).toHaveBeenCalledTimes(1);
+    expect(githubIssueCommentsClient.create).not.toHaveBeenCalled();
+    expect(issueTriageRepository.markPublicationFailed).not.toHaveBeenCalled();
   });
 
   it('does not create a comment after the publication claim is lost during listing', async () => {
