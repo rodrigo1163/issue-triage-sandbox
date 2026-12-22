@@ -7,6 +7,8 @@ export const envSchema = z.object({
   DATABASE_URL: z.url(),
   OPENROUTER_API_KEY: z.string().min(1),
   OPENROUTER_MODEL: z.string().min(1),
+  GITHUB_TOKEN: z.string().min(1),
+  GITHUB_API_URL: z.url().default('https://api.github.com'),
 });
 
 export type Env = z.infer<typeof envSchema>;
