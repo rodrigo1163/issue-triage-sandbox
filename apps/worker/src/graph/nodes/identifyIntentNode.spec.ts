@@ -27,6 +27,12 @@ describe('IdentifyIntentNode', () => {
         reason: 'há falha descrita',
         missingInformation: [],
       },
+      toolObservations: [
+        {
+          name: 'get_project_catalog',
+          content: JSON.stringify({ found: true, project }),
+        },
+      ],
     });
     const llmClient = {
       generateStructured: jest.fn().mockResolvedValue({
@@ -74,5 +80,40 @@ describe('IdentifyIntentNode', () => {
     const result = await node.execute({ issue } as TriageGraphState);
 
     expect(result).toEqual({ error: 'catalog tool was not called' });
+  });
+
+  it('forces human review when the catalog tool reports a missing repository', async () => {
+    const llmClient = {
+      generateStructured: jest.fn(),
+      generateStructuredWithTools: jest.fn().mockResolvedValue({
+        success: true,
+        data: {
+          intent: 'BUG',
+          reason: 'a IA tentou classificar a issue',
+          missingInformation: [],
+        },
+        toolObservations: [
+          {
+            name: 'get_project_catalog',
+            content: JSON.stringify({
+              found: false,
+              repository: issue.repository,
+            }),
+          },
+        ],
+      }),
+    } as unknown as TriageLlmClient;
+    const projectCatalogService = {
+      findByRepository: jest.fn(),
+    } as unknown as ProjectCatalogService;
+    const node = new IdentifyIntentNode(llmClient, projectCatalogService);
+
+    const result = await node.execute({ issue } as TriageGraphState);
+
+    expect(result).toEqual({
+      intent: 'HUMAN_REVIEW',
+      reason: 'O repositório não foi encontrado no catálogo de projetos.',
+      missingInformation: ['project catalog entry'],
+    });
   });
 });

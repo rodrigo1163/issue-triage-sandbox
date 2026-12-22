@@ -4,6 +4,7 @@ import type { StructuredToolInterface } from '@langchain/core/tools';
 import type { ZodType } from 'zod';
 import { EnvService } from '../../env/env.service.js';
 import type {
+  StructuredToolGenerationResult,
   StructuredGenerationResult,
   TriageLlmClient,
 } from '../../graph/services/triage-llm-client.js';
@@ -56,7 +57,7 @@ export class OpenRouterService implements TriageLlmClient {
     userPrompt: string,
     schema: ZodType<T>,
     tools: readonly StructuredToolInterface[],
-  ): Promise<StructuredGenerationResult<T>> {
+  ): Promise<StructuredToolGenerationResult<T>> {
     try {
       if (tools.length === 0) {
         return {
@@ -105,6 +106,12 @@ export class OpenRouterService implements TriageLlmClient {
       return {
         success: true,
         data,
+        toolObservations: [
+          {
+            name: selectedTool.name,
+            content: this.serializeToolOutput(toolMessage),
+          },
+        ],
       };
     } catch (error) {
       return {
@@ -112,5 +119,19 @@ export class OpenRouterService implements TriageLlmClient {
         error: error instanceof Error ? error.message : String(error),
       };
     }
+  }
+
+  private serializeToolOutput(output: unknown): string {
+    if (typeof output === 'object' && output !== null && 'content' in output) {
+      const content = output.content;
+
+      return typeof content === 'string'
+        ? content
+        : (JSON.stringify(content) ?? String(content));
+    }
+
+    return typeof output === 'string'
+      ? output
+      : (JSON.stringify(output) ?? String(output));
   }
 }

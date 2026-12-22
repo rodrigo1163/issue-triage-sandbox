@@ -161,4 +161,4 @@ O Worker também precisa de `OPENROUTER_API_KEY` e `OPENROUTER_MODEL` válidos.
 
 ## Próximo passo atual
 
-Implementar o especialista de bugs e, depois, o especialista de melhorias. A validação end-to-end via SQS e OpenRouter depende de `SQS_QUEUE_URL` e `OPENROUTER_API_KEY` válidas. Não foram adicionados testes automatizados.
+Implementar o especialista de bugs e, depois, o especialista de melhorias. A validação end-to-end via SQS e OpenRouter depende de `SQS_QUEUE_URL` e `OPENROUTER_API_KEY` válidas. Já existem testes unitários do catálogo, do harness de tools e do nó `identifyIntent`; ainda faltam os testes das integrações seguintes.

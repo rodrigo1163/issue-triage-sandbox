@@ -108,7 +108,7 @@ comentário no GitHub → consulta do resultado
 ## Ordem de execução sugerida
 
 1. Especialista de bugs + persistência do resultado.
-2. Especialista de melhorias + ferramenta do catálogo.
+2. Especialista de melhorias.
 3. Publicação idempotente no GitHub.
 4. Endpoint de consulta.
 5. Retry e recuperação.
@@ -118,6 +118,6 @@ comentário no GitHub → consulta do resultado
 ## Observações atuais
 
 - O build da API e do Worker passa.
-- Ainda não existem testes automatizados no projeto.
+- Já existem testes automatizados do catálogo, do harness de tools e do nó `identifyIntent`.
 - Issues `BUG` e `IMPROVEMENT` atualmente terminam apenas em log e permanecem como `QUEUED`.
 - A publicação no GitHub e o endpoint de consulta ainda não existem.

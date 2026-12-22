@@ -6,6 +6,11 @@ import type {
 } from '../../services/catalog/project-catalog.service.js';
 
 const projectCatalogToolInputSchema = z.object({}).strict();
+const projectContextSchema = z.object({
+  repository: z.string().min(1),
+  responsibles: z.array(z.string()),
+  triageInstructions: z.array(z.string()),
+});
 
 export type ProjectCatalogToolResult =
   | {
@@ -16,6 +21,17 @@ export type ProjectCatalogToolResult =
       found: false;
       repository: string;
     };
+
+export const ProjectCatalogToolResultSchema = z.discriminatedUnion('found', [
+  z.object({
+    found: z.literal(true),
+    project: projectContextSchema,
+  }),
+  z.object({
+    found: z.literal(false),
+    repository: z.string().min(1),
+  }),
+]);
 
 export function createProjectCatalogTool(
   projectCatalogService: ProjectCatalogService,

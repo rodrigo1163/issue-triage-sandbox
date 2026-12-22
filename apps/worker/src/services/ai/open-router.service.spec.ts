@@ -90,6 +90,12 @@ describe('OpenRouterService tool calling', () => {
         reason: 'há falha descrita',
         missingInformation: [],
       },
+      toolObservations: [
+        {
+          name: 'get_project_catalog',
+          content: '{"found":true}',
+        },
+      ],
     });
   });
 

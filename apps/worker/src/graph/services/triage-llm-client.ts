@@ -11,6 +11,22 @@ export type StructuredGenerationResult<T> =
       error: string;
     };
 
+export type ToolObservation = {
+  name: string;
+  content: string;
+};
+
+export type StructuredToolGenerationResult<T> =
+  | {
+      success: true;
+      data: T;
+      toolObservations: ToolObservation[];
+    }
+  | {
+      success: false;
+      error: string;
+    };
+
 export interface TriageLlmClient {
   generateStructured<T>(
     systemPrompt: string,
@@ -23,5 +39,5 @@ export interface TriageLlmClient {
     userPrompt: string,
     schema: ZodType<T>,
     tools: readonly StructuredToolInterface[],
-  ): Promise<StructuredGenerationResult<T>>;
+  ): Promise<StructuredToolGenerationResult<T>>;
 }
