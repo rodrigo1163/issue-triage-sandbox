@@ -2,19 +2,21 @@ import { END, START, StateGraph } from '@langchain/langgraph';
 import type { TriageLlmClient } from './services/triage-llm-client.js';
 import { IdentifyIntentNode } from './nodes/identifyIntentNode.js';
 import { TriageGraphStateSchema, type TriageGraphState } from './types.js';
+import { ProjectCatalogService } from '../services/catalog/project-catalog.service.js';
 
-type GraphRoute =
-  | 'BUG'
-  | 'IMPROVEMENT'
-  | 'QUESTION'
-  | 'HUMAN_REVIEW'
-  | 'ERROR';
+type GraphRoute = 'BUG' | 'IMPROVEMENT' | 'QUESTION' | 'HUMAN_REVIEW' | 'ERROR';
 
 export class TriageGraph {
   private readonly identifyIntentNode: IdentifyIntentNode;
 
-  constructor(llmClient: TriageLlmClient) {
-    this.identifyIntentNode = new IdentifyIntentNode(llmClient);
+  constructor(
+    llmClient: TriageLlmClient,
+    projectCatalogService: ProjectCatalogService,
+  ) {
+    this.identifyIntentNode = new IdentifyIntentNode(
+      llmClient,
+      projectCatalogService,
+    );
   }
 
   build() {

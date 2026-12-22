@@ -131,7 +131,6 @@ export class SqsConsumerService {
         title: triage.title,
         description: triage.description,
       },
-      projectContext: project,
     });
 
     if (analysis.error) {

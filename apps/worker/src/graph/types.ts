@@ -13,15 +13,8 @@ const TriageIssueSchema = z.object({
   description: z.string().nullable(),
 });
 
-const ProjectContextSchema = z.object({
-  repository: z.string().min(1),
-  responsibles: z.array(z.string()),
-  triageInstructions: z.array(z.string()),
-});
-
 export const TriageGraphStateSchema = z.object({
   issue: TriageIssueSchema,
-  projectContext: ProjectContextSchema.nullable().optional(),
   intent: IssueIntentSchema.shape.intent.optional(),
   reason: z.string().optional(),
   missingInformation: z.array(z.string()).default([]),
