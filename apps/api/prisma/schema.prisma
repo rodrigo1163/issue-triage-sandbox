@@ -28,6 +28,14 @@ enum TriageCategory {
   QUESTION
 }
 
+enum PublicationStatus {
+  NOT_REQUIRED
+  PENDING
+  PUBLISHING
+  PUBLISHED
+  FAILED
+}
+
 model IssueTriage {
   id      String @id @default(cuid())
   eventId String @unique
@@ -47,6 +55,15 @@ model IssueTriage {
   missingInformation String[]           @default([])
   analysisError      String?
   sqsMessageId       String?
+
+  publicationStatus      PublicationStatus @default(NOT_REQUIRED)
+  githubCommentId       String?
+  githubCommentUrl      String?
+  publicationError      String?
+  publicationAttempts   Int                @default(0)
+  publicationClaimId    String?
+  publicationClaimedAt  DateTime?
+  publicationPublishedAt DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

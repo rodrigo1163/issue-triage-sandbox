@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import {
   HumanReviewReason,
   Prisma,
+  PublicationStatus,
   TriageCategory,
   TriageStatus,
 } from '@prisma/client';
@@ -17,6 +18,10 @@ export type HumanReviewDetails = {
   analysisError?: string | null;
 };
 
+export type IssueTriageRecord = NonNullable<
+  Awaited<ReturnType<PrismaService['issueTriage']['findUnique']>>
+>;
+
 @Injectable()
 export class IssueTriageRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -24,6 +29,12 @@ export class IssueTriageRepository {
   findByEventId(eventId: string) {
     return this.prisma.issueTriage.findUnique({
       where: { eventId },
+    });
+  }
+
+  findById(id: string): Promise<IssueTriageRecord | null> {
+    return this.prisma.issueTriage.findUnique({
+      where: { id },
     });
   }
 
@@ -35,6 +46,7 @@ export class IssueTriageRepository {
     const data: Prisma.IssueTriageUpdateManyMutationInput = {
       status: TriageStatus.HUMAN_REVIEW,
       humanReviewReason: reason,
+      publicationStatus: PublicationStatus.NOT_REQUIRED,
     };
 
     if (details.category !== undefined) {
@@ -73,6 +85,81 @@ export class IssueTriageRepository {
         missingInformation: validatedAnalysis.missingInformation,
         humanReviewReason: null,
         analysisError: null,
+        publicationStatus: PublicationStatus.PENDING,
+        publicationAttempts: 0,
+        publicationError: null,
+        publicationClaimId: null,
+        publicationClaimedAt: null,
+      },
+    });
+  }
+
+  claimPublication(
+    id: string,
+    claimId: string,
+    now: Date,
+    staleBefore: Date,
+  ) {
+    return this.prisma.issueTriage.updateMany({
+      where: {
+        id,
+        status: TriageStatus.ANALYZED,
+        OR: [
+          { publicationStatus: PublicationStatus.PENDING },
+          {
+            publicationStatus: PublicationStatus.PUBLISHING,
+            publicationClaimedAt: { lt: staleBefore },
+          },
+        ],
+      },
+      data: {
+        publicationStatus: PublicationStatus.PUBLISHING,
+        publicationClaimId: claimId,
+        publicationClaimedAt: now,
+        publicationAttempts: { increment: 1 },
+        publicationError: null,
+      },
+    });
+  }
+
+  markPublicationPublished(
+    id: string,
+    claimId: string,
+    confirmation: { commentId: string; commentUrl: string },
+    publishedAt: Date,
+  ) {
+    return this.prisma.issueTriage.updateMany({
+      where: {
+        id,
+        status: TriageStatus.ANALYZED,
+        publicationStatus: PublicationStatus.PUBLISHING,
+        publicationClaimId: claimId,
+      },
+      data: {
+        publicationStatus: PublicationStatus.PUBLISHED,
+        githubCommentId: confirmation.commentId,
+        githubCommentUrl: confirmation.commentUrl,
+        publicationPublishedAt: publishedAt,
+        publicationError: null,
+        publicationClaimId: null,
+        publicationClaimedAt: null,
+      },
+    });
+  }
+
+  markPublicationFailed(id: string, claimId: string, reason: string) {
+    return this.prisma.issueTriage.updateMany({
+      where: {
+        id,
+        status: TriageStatus.ANALYZED,
+        publicationStatus: PublicationStatus.PUBLISHING,
+        publicationClaimId: claimId,
+      },
+      data: {
+        publicationStatus: PublicationStatus.FAILED,
+        publicationError: reason.replace(/\s+/g, ' ').trim().slice(0, 500),
+        publicationClaimId: null,
+        publicationClaimedAt: null,
       },
     });
   }

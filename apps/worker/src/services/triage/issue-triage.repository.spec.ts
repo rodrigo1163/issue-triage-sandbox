@@ -1,10 +1,14 @@
-import { HumanReviewReason, TriageStatus } from '@prisma/client';
+import {
+  HumanReviewReason,
+  PublicationStatus,
+  TriageStatus,
+} from '@prisma/client';
 import { IssueTriageRepository } from './issue-triage.repository';
 import type { AnalysisResult } from '../../graph/analysis/analysis-schemas.js';
 import type { PrismaService } from '../../prisma/prisma.service.js';
 
 describe('IssueTriageRepository analysis persistence', () => {
-  it('writes the complete analysis in one conditional transition', async () => {
+  it('writes ANALYZED and PENDING publication in one conditional transition', async () => {
     const updateMany = jest.fn().mockResolvedValue({ count: 1 });
     const repository = new IssueTriageRepository({
       issueTriage: { updateMany },
@@ -39,6 +43,11 @@ describe('IssueTriageRepository analysis persistence', () => {
         missingInformation: result.missingInformation,
         humanReviewReason: null,
         analysisError: null,
+        publicationStatus: PublicationStatus.PENDING,
+        publicationAttempts: 0,
+        publicationError: null,
+        publicationClaimId: null,
+        publicationClaimedAt: null,
       },
     });
     expect(persisted).toEqual({ count: 1 });
@@ -65,9 +74,122 @@ describe('IssueTriageRepository analysis persistence', () => {
       data: {
         status: TriageStatus.HUMAN_REVIEW,
         humanReviewReason: HumanReviewReason.INVALID_SPECIALIST_RESULT,
+        publicationStatus: PublicationStatus.NOT_REQUIRED,
         category: 'BUG',
         missingInformation: [],
         analysisError: 'evidence quote is not present in the issue',
+      },
+    });
+  });
+
+  it('finds a triage by id', async () => {
+    const findUnique = jest.fn().mockResolvedValue({ id: 'triage-id' });
+    const repository = new IssueTriageRepository({
+      issueTriage: { findUnique },
+    } as unknown as PrismaService);
+
+    await repository.findById('triage-id');
+
+    expect(findUnique).toHaveBeenCalledWith({
+      where: { id: 'triage-id' },
+    });
+  });
+
+  it('claims a pending publication atomically', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const repository = new IssueTriageRepository({
+      issueTriage: { updateMany },
+    } as unknown as PrismaService);
+    const now = new Date('2026-12-22T13:00:00.000Z');
+    const staleBefore = new Date('2026-12-22T12:59:00.000Z');
+
+    await repository.claimPublication(
+      'triage-id',
+      'claim-id',
+      now,
+      staleBefore,
+    );
+
+    expect(updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'triage-id',
+        status: TriageStatus.ANALYZED,
+        OR: [
+          { publicationStatus: PublicationStatus.PENDING },
+          {
+            publicationStatus: PublicationStatus.PUBLISHING,
+            publicationClaimedAt: { lt: staleBefore },
+          },
+        ],
+      },
+      data: {
+        publicationStatus: PublicationStatus.PUBLISHING,
+        publicationClaimId: 'claim-id',
+        publicationClaimedAt: now,
+        publicationAttempts: { increment: 1 },
+        publicationError: null,
+      },
+    });
+  });
+
+  it('persists a GitHub confirmation only for the active claim', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const repository = new IssueTriageRepository({
+      issueTriage: { updateMany },
+    } as unknown as PrismaService);
+    const publishedAt = new Date('2026-12-22T13:00:05.000Z');
+
+    await repository.markPublicationPublished(
+      'triage-id',
+      'claim-id',
+      {
+        commentId: '12345678901234567890',
+        commentUrl: 'https://github.com/equipe/projeto/issues/42#issuecomment-1',
+      },
+      publishedAt,
+    );
+
+    expect(updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'triage-id',
+        status: TriageStatus.ANALYZED,
+        publicationStatus: PublicationStatus.PUBLISHING,
+        publicationClaimId: 'claim-id',
+      },
+      data: {
+        publicationStatus: PublicationStatus.PUBLISHED,
+        githubCommentId: '12345678901234567890',
+        githubCommentUrl:
+          'https://github.com/equipe/projeto/issues/42#issuecomment-1',
+        publicationPublishedAt: publishedAt,
+        publicationError: null,
+        publicationClaimId: null,
+        publicationClaimedAt: null,
+      },
+    });
+  });
+
+  it('persists a bounded failure only for the active claim', async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const repository = new IssueTriageRepository({
+      issueTriage: { updateMany },
+    } as unknown as PrismaService);
+    const reason = `GitHub\r\nrequest failed ${'x'.repeat(600)}`;
+
+    await repository.markPublicationFailed('triage-id', 'claim-id', reason);
+
+    expect(updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'triage-id',
+        status: TriageStatus.ANALYZED,
+        publicationStatus: PublicationStatus.PUBLISHING,
+        publicationClaimId: 'claim-id',
+      },
+      data: {
+        publicationStatus: PublicationStatus.FAILED,
+        publicationError: reason.replace(/\s+/g, ' ').trim().slice(0, 500),
+        publicationClaimId: null,
+        publicationClaimedAt: null,
       },
     });
   });
