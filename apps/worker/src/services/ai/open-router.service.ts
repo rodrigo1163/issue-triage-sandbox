@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ChatOpenAI } from '@langchain/openai';
+import type { StructuredToolInterface } from '@langchain/core/tools';
 import type { ZodType } from 'zod';
 import { EnvService } from '../../env/env.service.js';
 import type {
@@ -36,6 +37,69 @@ export class OpenRouterService implements TriageLlmClient {
       const data = (await structuredClient.invoke([
         ['system', systemPrompt],
         ['user', userPrompt],
+      ])) as T;
+
+      return {
+        success: true,
+        data,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  async generateStructuredWithTools<T>(
+    systemPrompt: string,
+    userPrompt: string,
+    schema: ZodType<T>,
+    tools: readonly StructuredToolInterface[],
+  ): Promise<StructuredGenerationResult<T>> {
+    try {
+      if (tools.length === 0) {
+        return {
+          success: false,
+          error: 'At least one approved tool is required',
+        };
+      }
+
+      const modelWithTools = this.client.bindTools(Array.from(tools), {
+        tool_choice: 'required',
+      });
+      const messages: Array<['system' | 'user', string]> = [
+        ['system', systemPrompt],
+        ['user', userPrompt],
+      ];
+      const response = await modelWithTools.invoke(messages);
+      const toolCalls = response.tool_calls ?? [];
+
+      if (toolCalls.length !== 1) {
+        return {
+          success: false,
+          error: `Expected exactly one tool call, received ${toolCalls.length}`,
+        };
+      }
+
+      const [toolCall] = toolCalls;
+      const selectedTool = tools.find((tool) => tool.name === toolCall.name);
+
+      if (!selectedTool) {
+        return {
+          success: false,
+          error: `Tool ${toolCall.name} is not registered by the application`,
+        };
+      }
+
+      const toolMessage = await selectedTool.invoke(toolCall);
+      const structuredClient = this.client.withStructuredOutput(schema, {
+        name: 'issue_intent',
+      });
+      const data = (await structuredClient.invoke([
+        ...messages,
+        response,
+        toolMessage,
       ])) as T;
 
       return {

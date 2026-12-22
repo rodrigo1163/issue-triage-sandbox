@@ -56,7 +56,9 @@ describe('createProjectCatalogTool', () => {
       'equipe/projeto-teste',
     );
 
-    await expect(tool.invoke({ repository: 'equipe/outro-repositorio' })).rejects.toThrow();
+    await expect(
+      tool.invoke({ repository: 'equipe/outro-repositorio' } as never),
+    ).rejects.toThrow();
     expect(projectCatalogService.findByRepository).not.toHaveBeenCalled();
   });
 });
