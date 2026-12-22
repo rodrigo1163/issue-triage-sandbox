@@ -144,7 +144,8 @@ describe('IssueTriageRepository analysis persistence', () => {
       'claim-id',
       {
         commentId: '12345678901234567890',
-        commentUrl: 'https://github.com/equipe/projeto/issues/42#issuecomment-1',
+        commentUrl:
+          'https://github.com/equipe/projeto/issues/42#issuecomment-1',
       },
       publishedAt,
     );

@@ -20,10 +20,7 @@ export type PublicationResult =
   | {
       status: 'SKIPPED';
       reason:
-        | 'NOT_REQUIRED'
-        | 'ALREADY_PUBLISHED'
-        | 'ALREADY_FAILED'
-        | 'IN_PROGRESS';
+        'NOT_REQUIRED' | 'ALREADY_PUBLISHED' | 'ALREADY_FAILED' | 'IN_PROGRESS';
     }
   | {
       status: 'FAILED';
@@ -115,16 +112,15 @@ export class TriagePublicationService {
       return this.persistFailureOrThrow(triage.id, claimId, error);
     }
 
-    const persisted =
-      await this.issueTriageRepository.markPublicationPublished(
-        triage.id,
-        claimId,
-        {
-          commentId: comment.id,
-          commentUrl: comment.htmlUrl,
-        },
-        new Date(),
-      );
+    const persisted = await this.issueTriageRepository.markPublicationPublished(
+      triage.id,
+      claimId,
+      {
+        commentId: comment.id,
+        commentUrl: comment.htmlUrl,
+      },
+      new Date(),
+    );
 
     if (persisted.count === 0) {
       const current = await this.issueTriageRepository.findById(triage.id);
@@ -162,7 +158,9 @@ export class TriagePublicationService {
       reason,
     );
     if (persisted.count === 0) {
-      throw new Error(`Could not persist publication failure for triage ${triageId}`);
+      throw new Error(
+        `Could not persist publication failure for triage ${triageId}`,
+      );
     }
 
     return { status: 'FAILED', reason };

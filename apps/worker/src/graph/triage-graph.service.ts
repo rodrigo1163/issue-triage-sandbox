@@ -6,7 +6,7 @@ import type { TriageGraphInput, TriageGraphState } from './types.js';
 
 @Injectable()
 export class TriageGraphService {
-  private readonly graph;
+  private readonly graph: ReturnType<TriageGraphFactory['build']>;
 
   constructor(
     openRouterService: OpenRouterService,
@@ -18,7 +18,7 @@ export class TriageGraphService {
     ).build();
   }
 
-  async analyze(input: TriageGraphInput): Promise<TriageGraphState> {
+  analyze(input: TriageGraphInput): Promise<TriageGraphState> {
     return this.graph.invoke(input);
   }
 }

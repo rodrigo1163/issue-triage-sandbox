@@ -122,7 +122,10 @@ export class GithubIssueCommentsHttpClient extends GithubIssueCommentsClient {
       });
     } catch (error) {
       throw new GithubIssueCommentsError(
-        this.boundedError(`GitHub request failed: ${this.errorMessage(error)}`, token),
+        this.boundedError(
+          `GitHub request failed: ${this.errorMessage(error)}`,
+          token,
+        ),
       );
     }
 
@@ -150,9 +153,9 @@ export class GithubIssueCommentsHttpClient extends GithubIssueCommentsClient {
 
   private parseComments(payload: unknown): GithubIssueComment[] {
     try {
-      return githubIssueCommentsSchema.parse(payload).map((comment) =>
-        this.normalizeComment(comment),
-      );
+      return githubIssueCommentsSchema
+        .parse(payload)
+        .map((comment) => this.normalizeComment(comment));
     } catch (error) {
       throw new GithubIssueCommentsError(
         this.boundedError(

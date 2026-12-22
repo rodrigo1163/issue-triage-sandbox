@@ -37,4 +37,4 @@ import { GraphModule } from '../../graph/graph.module.js';
   ],
   providers: [SqsConsumerService],
 })
-export class AwsModule { }
+export class AwsModule {}

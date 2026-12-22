@@ -94,12 +94,7 @@ export class IssueTriageRepository {
     });
   }
 
-  claimPublication(
-    id: string,
-    claimId: string,
-    now: Date,
-    staleBefore: Date,
-  ) {
+  claimPublication(id: string, claimId: string, now: Date, staleBefore: Date) {
     return this.prisma.issueTriage.updateMany({
       where: {
         id,

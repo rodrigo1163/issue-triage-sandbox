@@ -44,7 +44,7 @@ export function getProjectCatalogTool(
   repository: string,
 ) {
   return tool(
-    async (_input: z.infer<typeof projectCatalogToolInputSchema>) => {
+    async () => {
       const project = await projectCatalogService.findByRepository(repository);
       const result: ProjectCatalogToolResult =
         project && project.repository === repository

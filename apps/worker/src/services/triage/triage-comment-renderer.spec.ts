@@ -37,7 +37,8 @@ describe('renderTriageComment', () => {
       triageId: 'triage-improvement',
       category: 'IMPROVEMENT',
       summary: 'A busca poderia oferecer filtros por responsável.',
-      nextStep: 'Pedir um exemplo do filtro esperado e a prioridade da mudança.',
+      nextStep:
+        'Pedir um exemplo do filtro esperado e a prioridade da mudança.',
     });
 
     expect(rendered.body).toContain('- **Categoria:** `IMPROVEMENT`');

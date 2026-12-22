@@ -77,7 +77,8 @@ describe('SqsConsumerService analysis decisions', () => {
       publishIfPending: jest.fn().mockResolvedValue({
         status: 'PUBLISHED',
         commentId: 'comment-id',
-        commentUrl: 'https://github.com/equipe/projeto-teste/issues/42#issuecomment-1',
+        commentUrl:
+          'https://github.com/equipe/projeto-teste/issues/42#issuecomment-1',
         duplicate: false,
       }),
       ...publicationOverrides,
@@ -107,8 +108,7 @@ describe('SqsConsumerService analysis decisions', () => {
       issueTriageRepository,
       triageGraphService,
       triagePublicationService,
-    } =
-      buildService();
+    } = buildService();
     jest.mocked(triageGraphService.analyze).mockResolvedValue({
       issue: {
         repository: event.data.repository,
@@ -264,7 +264,12 @@ describe('SqsConsumerService analysis decisions', () => {
   });
 
   it('publishes an ANALYZED redelivery without invoking the graph', async () => {
-    const { service, triageGraphService, issueTriageRepository, triagePublicationService } = buildService({
+    const {
+      service,
+      triageGraphService,
+      issueTriageRepository,
+      triagePublicationService,
+    } = buildService({
       findByEventId: jest.fn().mockResolvedValue({
         ...queuedTriage,
         status: TriageStatus.ANALYZED,

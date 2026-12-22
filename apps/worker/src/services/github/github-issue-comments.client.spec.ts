@@ -122,21 +122,21 @@ describe('GithubIssueCommentsHttpClient', () => {
     fetchMock.mockResolvedValueOnce(
       response({
         id: 123,
-        html_url: 'https://github.com/equipe/projeto/issues/42#issuecomment-123',
+        html_url:
+          'https://github.com/equipe/projeto/issues/42#issuecomment-123',
         body: 'triage body',
         created_at: '2026-12-22T13:00:00.000Z',
       }),
     );
 
-    await expect(client.create('equipe/projeto', 42, 'triage body')).resolves.toEqual(
-      {
-        id: '123',
-        htmlUrl:
-          'https://github.com/equipe/projeto/issues/42#issuecomment-123',
-        body: 'triage body',
-        createdAt: '2026-12-22T13:00:00.000Z',
-      },
-    );
+    await expect(
+      client.create('equipe/projeto', 42, 'triage body'),
+    ).resolves.toEqual({
+      id: '123',
+      htmlUrl: 'https://github.com/equipe/projeto/issues/42#issuecomment-123',
+      body: 'triage body',
+      createdAt: '2026-12-22T13:00:00.000Z',
+    });
   });
 
   it.each([401, 403, 404, 500])(
@@ -157,7 +157,12 @@ describe('GithubIssueCommentsHttpClient', () => {
   );
 
   it('rejects a repository that is not owner/name', async () => {
-    for (const repository of ['equipe', 'equipe/', '/projeto', 'equipe/projeto/outro']) {
+    for (const repository of [
+      'equipe',
+      'equipe/',
+      '/projeto',
+      'equipe/projeto/outro',
+    ]) {
       await expect(client.list(repository, 42)).rejects.toThrow();
     }
 
@@ -174,6 +179,8 @@ describe('GithubIssueCommentsHttpClient', () => {
       }),
     );
 
-    await expect(client.create('equipe/projeto', 42, 'triage body')).rejects.toThrow();
+    await expect(
+      client.create('equipe/projeto', 42, 'triage body'),
+    ).rejects.toThrow();
   });
 });

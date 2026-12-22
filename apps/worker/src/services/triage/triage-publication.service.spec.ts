@@ -82,8 +82,7 @@ describe('TriagePublicationService', () => {
     await expect(service.publishIfPending(triage.id)).resolves.toEqual({
       status: 'PUBLISHED',
       commentId: 'comment-id',
-      commentUrl:
-        'https://github.com/equipe/projeto/issues/42#issuecomment-1',
+      commentUrl: 'https://github.com/equipe/projeto/issues/42#issuecomment-1',
       duplicate: false,
     });
     expect(issueTriageRepository.claimPublication).toHaveBeenCalledWith(
@@ -99,7 +98,9 @@ describe('TriagePublicationService', () => {
     expect(githubIssueCommentsClient.create).toHaveBeenCalledWith(
       triage.repository,
       triage.issueNumber,
-      expect.stringContaining('<!-- issue-triage-assistant:v1:triage:triage-id -->'),
+      expect.stringContaining(
+        '<!-- issue-triage-assistant:v1:triage:triage-id -->',
+      ),
     );
     expect(issueTriageRepository.markPublicationPublished).toHaveBeenCalledWith(
       triage.id,
@@ -137,16 +138,20 @@ describe('TriagePublicationService', () => {
     const first = markedComment('first-comment');
     const second = markedComment('second-comment');
     const { service, issueTriageRepository, githubIssueCommentsClient } =
-      buildService({}, {}, {
-        list: jest.fn().mockResolvedValue([first, second]),
-      });
+      buildService(
+        {},
+        {},
+        {
+          list: jest.fn().mockResolvedValue([first, second]),
+        },
+      );
 
     await service.publishIfPending(triage.id);
 
     expect(githubIssueCommentsClient.create).not.toHaveBeenCalled();
-    expect(issueTriageRepository.markPublicationPublished).toHaveBeenCalledTimes(
-      1,
-    );
+    expect(
+      issueTriageRepository.markPublicationPublished,
+    ).toHaveBeenCalledTimes(1);
     expect(issueTriageRepository.markPublicationPublished).toHaveBeenCalledWith(
       triage.id,
       expect.any(String),
@@ -233,17 +238,24 @@ describe('TriagePublicationService', () => {
   });
 
   it('marks a GitHub API failure without persisting publication confirmation', async () => {
-    const { service, issueTriageRepository, githubIssueCommentsClient } =
-      buildService({}, {}, {
-        list: jest.fn().mockRejectedValue(new Error('GitHub API responded with 403')),
-      });
+    const { service, issueTriageRepository } = buildService(
+      {},
+      {},
+      {
+        list: jest
+          .fn()
+          .mockRejectedValue(new Error('GitHub API responded with 403')),
+      },
+    );
 
     await expect(service.publishIfPending(triage.id)).resolves.toMatchObject({
       status: 'FAILED',
       reason: expect.stringContaining('403'),
     });
     expect(issueTriageRepository.markPublicationFailed).toHaveBeenCalled();
-    expect(issueTriageRepository.markPublicationPublished).not.toHaveBeenCalled();
+    expect(
+      issueTriageRepository.markPublicationPublished,
+    ).not.toHaveBeenCalled();
   });
 
   it('does not hide a failure to persist the publication state', async () => {
