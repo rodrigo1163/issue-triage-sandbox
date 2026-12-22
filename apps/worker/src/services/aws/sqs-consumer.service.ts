@@ -330,8 +330,9 @@ export class SqsConsumerService {
     );
 
     if (result.status === 'FAILED') {
+      const reason = this.publicationFailureCode(result.reason);
       this.logger.warn(
-        `Triage publication for ${triage.repository}#${triage.issueNumber}: publicationStatus=FAILED`,
+        `Triage publication for ${triage.repository}#${triage.issueNumber}: publicationStatus=FAILED reason=${reason}`,
       );
       return;
     }
@@ -352,6 +353,26 @@ export class SqsConsumerService {
     this.logger.log(
       `Triage publication for ${triage.repository}#${triage.issueNumber}: publicationStatus=${result.reason}`,
     );
+  }
+
+  private publicationFailureCode(reason: string): string {
+    const [description] = reason.split(':', 1);
+    const status = /^GitHub API responded with ([345]\d{2})$/.exec(description);
+    if (status) return `GITHUB_HTTP_${status[1]}`;
+
+    switch (description) {
+      case 'GitHub API returned invalid JSON':
+        return 'INVALID_JSON';
+      case 'GitHub API returned an invalid comment response':
+      case 'GitHub API returned an invalid comments response':
+        return 'INVALID_SCHEMA';
+      case 'GitHub request failed':
+        return 'TRANSPORT_ERROR';
+      case 'GitHub comment must contain the triage marker exactly once':
+        return 'INVALID_MARKER';
+      default:
+        return 'UNKNOWN';
+    }
   }
 
   private async persistHumanReview(

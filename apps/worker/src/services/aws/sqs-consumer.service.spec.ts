@@ -320,38 +320,57 @@ describe('SqsConsumerService analysis decisions', () => {
     expect(triagePublicationService.publishIfPending).not.toHaveBeenCalled();
   });
 
-  it('logs FAILED without copying publication details or rerunning analysis', async () => {
-    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
-    const { service, triageGraphService, issueTriageRepository } = buildService(
-      {
-        findByEventId: jest.fn().mockResolvedValue({
-          ...queuedTriage,
-          status: TriageStatus.ANALYZED,
-        }),
-      },
-      {
-        publishIfPending: jest.fn().mockResolvedValue({
-          status: 'FAILED',
-          reason:
-            'GitHub API responded with 403: {"message":"private details"}',
-        }),
-      },
-    );
+  it.each([
+    [
+      'GITHUB_HTTP_403',
+      'GitHub API responded with 403: {"message":"private details","token":"test-token"}',
+    ],
+    ['GITHUB_HTTP_502', 'GitHub API responded with 502'],
+    ['INVALID_JSON', 'GitHub API returned invalid JSON: private excerpt'],
+    ['INVALID_SCHEMA', 'GitHub API returned an invalid comment response'],
+    ['INVALID_SCHEMA', 'GitHub API returned an invalid comments response'],
+    ['TRANSPORT_ERROR', 'GitHub request failed: Bearer test-token'],
+    [
+      'INVALID_MARKER',
+      'GitHub comment must contain the triage marker exactly once',
+    ],
+    ['UNKNOWN', 'GitHub API responded with 4030: private details'],
+    ['UNKNOWN', 'private details\r\nAuthorization: Bearer test-token'],
+  ])(
+    'logs FAILED with only the allowed reason %s and skips reanalysis (case %#)',
+    async (code, reason) => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const { service, triageGraphService, issueTriageRepository } =
+        buildService(
+          {
+            findByEventId: jest.fn().mockResolvedValue({
+              ...queuedTriage,
+              status: TriageStatus.ANALYZED,
+            }),
+          },
+          {
+            publishIfPending: jest.fn().mockResolvedValue({
+              status: 'FAILED',
+              reason,
+            }),
+          },
+        );
 
-    try {
-      await service.handleMessage(message());
+      try {
+        await service.handleMessage(message());
 
-      expect(warn.mock.calls).toEqual([
-        [
-          'Triage publication for equipe/projeto-teste#42: publicationStatus=FAILED',
-        ],
-      ]);
-      expect(triageGraphService.analyze).not.toHaveBeenCalled();
-      expect(issueTriageRepository.markAnalyzed).not.toHaveBeenCalled();
-    } finally {
-      warn.mockRestore();
-    }
-  });
+        expect(warn.mock.calls).toEqual([
+          [
+            `Triage publication for equipe/projeto-teste#42: publicationStatus=FAILED reason=${code}`,
+          ],
+        ]);
+        expect(triageGraphService.analyze).not.toHaveBeenCalled();
+        expect(issueTriageRepository.markAnalyzed).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
 
   it('publishes after another consumer won the analysis transition', async () => {
     const findByEventId = jest
