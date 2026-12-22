@@ -21,8 +21,19 @@ function requireNonEmpty(value: string | null, fieldName: string): string {
   return value;
 }
 
+function escapeMarkdownAndHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('\\', '\\\\')
+    .replace(/([`*_{}[\]()#+\-!|~])/g, '\\$1')
+    .replace(/(^|\n)(\s*\d+)\.(?=\s)/g, '$1$2\\.');
+}
+
 function renderBlockquote(value: string, marker: string): string {
-  const markerSafeValue = value.replaceAll(
+  const escapedValue = escapeMarkdownAndHtml(value);
+  const markerSafeValue = escapedValue.replaceAll(
     marker,
     marker.replace('<', '&lt;').replace('>', '&gt;'),
   );

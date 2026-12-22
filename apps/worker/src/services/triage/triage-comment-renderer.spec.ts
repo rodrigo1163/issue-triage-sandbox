@@ -67,6 +67,22 @@ describe('renderTriageComment', () => {
     expect(rendered.body.split(rendered.marker)).toHaveLength(2);
   });
 
+  it('escapes Markdown and HTML syntax inside persisted values', () => {
+    const rendered = renderTriageComment({
+      triageId: 'triage-safe-text',
+      category: 'BUG',
+      summary:
+        '<script>alert(1)</script>\n# título [link](https://example.com)',
+      nextStep: '* não executar **comandos**',
+    });
+
+    expect(rendered.body).toContain(
+      '> &lt;script&gt;alert\\(1\\)&lt;/script&gt;\n> \\# título \\[link\\]\\(https://example.com\\)',
+    );
+    expect(rendered.body).toContain('> \\* não executar \\*\\*comandos\\*\\*');
+    expect(rendered.body).not.toContain('<script>');
+  });
+
   it('rejects an empty triage id, summary, or next step', () => {
     const validInput: TriageCommentInput = {
       triageId: 'triage-id',
