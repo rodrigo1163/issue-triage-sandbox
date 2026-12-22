@@ -3,9 +3,13 @@ import { SqsConsumerService } from './sqs-consumer.service';
 import type { IssueTriageRepository } from '../triage/issue-triage.repository.js';
 import type { ProjectCatalogService } from '../catalog/project-catalog.service.js';
 import type { TriageGraphService } from '../../graph/triage-graph.service.js';
+import type { TriagePublicationService } from '../triage/triage-publication.service.js';
 
 jest.mock('../../graph/triage-graph.service.js', () => ({
   TriageGraphService: class TriageGraphService {},
+}));
+jest.mock('../triage/triage-publication.service.js', () => ({
+  TriagePublicationService: class TriagePublicationService {},
 }));
 
 describe('SqsConsumerService analysis decisions', () => {
@@ -53,7 +57,10 @@ describe('SqsConsumerService analysis decisions', () => {
     ],
   };
 
-  function buildService(overrides: Record<string, unknown> = {}) {
+  function buildService(
+    overrides: Record<string, unknown> = {},
+    publicationOverrides: Record<string, unknown> = {},
+  ) {
     const issueTriageRepository = {
       findByEventId: jest.fn().mockResolvedValue(queuedTriage),
       markHumanReview: jest.fn().mockResolvedValue({ count: 1 }),
@@ -66,16 +73,27 @@ describe('SqsConsumerService analysis decisions', () => {
     const triageGraphService = {
       analyze: jest.fn(),
     } as unknown as TriageGraphService;
+    const triagePublicationService = {
+      publishIfPending: jest.fn().mockResolvedValue({
+        status: 'PUBLISHED',
+        commentId: 'comment-id',
+        commentUrl: 'https://github.com/equipe/projeto-teste/issues/42#issuecomment-1',
+        duplicate: false,
+      }),
+      ...publicationOverrides,
+    } as unknown as TriagePublicationService;
 
     return {
       service: new SqsConsumerService(
         issueTriageRepository,
         projectCatalogService,
         triageGraphService,
+        triagePublicationService,
       ),
       issueTriageRepository,
       projectCatalogService,
       triageGraphService,
+      triagePublicationService,
     };
   }
 
@@ -84,7 +102,12 @@ describe('SqsConsumerService analysis decisions', () => {
   }
 
   it('persists a valid specialist result as ANALYZED', async () => {
-    const { service, issueTriageRepository, triageGraphService } =
+    const {
+      service,
+      issueTriageRepository,
+      triageGraphService,
+      triagePublicationService,
+    } =
       buildService();
     jest.mocked(triageGraphService.analyze).mockResolvedValue({
       issue: {
@@ -105,6 +128,16 @@ describe('SqsConsumerService analysis decisions', () => {
     expect(issueTriageRepository.markAnalyzed).toHaveBeenCalledWith(
       queuedTriage.id,
       analysisResult,
+    );
+    expect(triagePublicationService.publishIfPending).toHaveBeenCalledWith(
+      queuedTriage.id,
+    );
+    expect(
+      (issueTriageRepository.markAnalyzed as jest.Mock).mock
+        .invocationCallOrder[0],
+    ).toBeLessThan(
+      (triagePublicationService.publishIfPending as jest.Mock).mock
+        .invocationCallOrder[0],
     );
   });
 
@@ -230,8 +263,8 @@ describe('SqsConsumerService analysis decisions', () => {
     expect(issueTriageRepository.markAnalyzed).not.toHaveBeenCalled();
   });
 
-  it('does not invoke the graph again for an already analyzed triage', async () => {
-    const { service, triageGraphService } = buildService({
+  it('publishes an ANALYZED redelivery without invoking the graph', async () => {
+    const { service, triageGraphService, issueTriageRepository, triagePublicationService } = buildService({
       findByEventId: jest.fn().mockResolvedValue({
         ...queuedTriage,
         status: TriageStatus.ANALYZED,
@@ -241,6 +274,77 @@ describe('SqsConsumerService analysis decisions', () => {
     await service.handleMessage(message());
 
     expect(triageGraphService.analyze).not.toHaveBeenCalled();
+    expect(issueTriageRepository.markAnalyzed).not.toHaveBeenCalled();
+    expect(triagePublicationService.publishIfPending).toHaveBeenCalledWith(
+      queuedTriage.id,
+    );
+  });
+
+  it('does not publish a HUMAN_REVIEW triage', async () => {
+    const { service, triagePublicationService } = buildService({
+      findByEventId: jest.fn().mockResolvedValue({
+        ...queuedTriage,
+        status: TriageStatus.HUMAN_REVIEW,
+      }),
+    });
+
+    await service.handleMessage(message());
+
+    expect(triagePublicationService.publishIfPending).not.toHaveBeenCalled();
+  });
+
+  it('does not rerun analysis when publication returns FAILED', async () => {
+    const { service, triageGraphService, issueTriageRepository } = buildService(
+      {
+        findByEventId: jest.fn().mockResolvedValue({
+          ...queuedTriage,
+          status: TriageStatus.ANALYZED,
+        }),
+      },
+      {
+        publishIfPending: jest.fn().mockResolvedValue({
+          status: 'FAILED',
+          reason: 'GitHub API responded with 403',
+        }),
+      },
+    );
+
+    await service.handleMessage(message());
+
+    expect(triageGraphService.analyze).not.toHaveBeenCalled();
+    expect(issueTriageRepository.markAnalyzed).not.toHaveBeenCalled();
+  });
+
+  it('publishes after another consumer won the analysis transition', async () => {
+    const findByEventId = jest
+      .fn()
+      .mockResolvedValueOnce(queuedTriage)
+      .mockResolvedValueOnce({
+        ...queuedTriage,
+        status: TriageStatus.ANALYZED,
+      });
+    const {
+      service,
+      issueTriageRepository,
+      triageGraphService,
+      triagePublicationService,
+    } = buildService({
+      findByEventId,
+      markAnalyzed: jest.fn().mockResolvedValue({ count: 0 }),
+    });
+    jest.mocked(triageGraphService.analyze).mockResolvedValue({
+      intent: 'BUG',
+      missingInformation: [],
+      analysisDecision: 'ANALYZED',
+      analysisResult,
+    } as never);
+
+    await service.handleMessage(message());
+
+    expect(issueTriageRepository.markAnalyzed).toHaveBeenCalled();
+    expect(triagePublicationService.publishIfPending).toHaveBeenCalledWith(
+      queuedTriage.id,
+    );
   });
 
   it('does not overwrite a decision made concurrently', async () => {

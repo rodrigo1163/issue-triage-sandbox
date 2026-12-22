@@ -12,6 +12,7 @@ import { IssueTriageRepository } from '../triage/issue-triage.repository.js';
 import { ProjectCatalogService } from '../catalog/project-catalog.service.js';
 import { TriageGraphService } from '../../graph/triage-graph.service.js';
 import type { AnalysisResult } from '../../graph/analysis/analysis-schemas.js';
+import { TriagePublicationService } from '../triage/triage-publication.service.js';
 
 const issueCreatedMessageSchema = z.object({
   eventId: z.string().min(1),
@@ -36,6 +37,7 @@ export class SqsConsumerService {
     private readonly issueTriageRepository: IssueTriageRepository,
     private readonly projectCatalogService: ProjectCatalogService,
     private readonly triageGraphService: TriageGraphService,
+    private readonly triagePublicationService: TriagePublicationService,
   ) {}
 
   @SqsMessageHandler(ISSUE_TRIAGE_QUEUE_NAME, false)
@@ -86,13 +88,15 @@ export class SqsConsumerService {
       throw new Error(`Triage not found for event ${event.eventId}`);
     }
 
-    if (
-      triage.status === TriageStatus.HUMAN_REVIEW ||
-      triage.status === TriageStatus.ANALYZED
-    ) {
+    if (triage.status === TriageStatus.HUMAN_REVIEW) {
       this.logger.log(
         `Triage already finalized for ${triage.repository}#${triage.issueNumber}: ${triage.status}`,
       );
+      return;
+    }
+
+    if (triage.status === TriageStatus.ANALYZED) {
+      await this.publishTriage(triage);
       return;
     }
 
@@ -234,7 +238,7 @@ export class SqsConsumerService {
         return;
       }
 
-      await this.persistAnalyzed(
+      const shouldPublish = await this.persistAnalyzed(
         triage.id,
         triage.eventId,
         analysis.analysisResult,
@@ -242,6 +246,9 @@ export class SqsConsumerService {
       this.logger.log(
         `Issue analysis persisted for ${triage.repository}#${triage.issueNumber}: ${analysis.intent}`,
       );
+      if (shouldPublish) {
+        await this.publishTriage(triage);
+      }
       return;
     }
 
@@ -286,16 +293,59 @@ export class SqsConsumerService {
     id: string,
     eventId: string,
     result: AnalysisResult,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const transition = await this.issueTriageRepository.markAnalyzed(
       id,
       result,
     );
     if (transition.count > 0) {
+      return true;
+    }
+
+    const current = await this.issueTriageRepository.findByEventId(eventId);
+    if (current?.status === TriageStatus.ANALYZED) {
+      this.logger.log(
+        `Triage was finalized concurrently for ${current.repository}#${current.issueNumber}`,
+      );
+      return true;
+    }
+
+    if (current?.status === TriageStatus.HUMAN_REVIEW) {
+      this.logger.log(
+        `Triage was finalized concurrently for ${current.repository}#${current.issueNumber}`,
+      );
+      return false;
+    }
+
+    throw new Error(`Could not finalize triage for event ${eventId}`);
+  }
+
+  private async publishTriage(triage: {
+    id: string;
+    repository: string;
+    issueNumber: number;
+  }): Promise<void> {
+    const result = await this.triagePublicationService.publishIfPending(
+      triage.id,
+    );
+
+    if (result.status === 'FAILED') {
+      this.logger.warn(
+        `Triage publication for ${triage.repository}#${triage.issueNumber}: publicationStatus=FAILED reason=${result.reason}`,
+      );
       return;
     }
 
-    await this.handleLostTransition(eventId);
+    if (result.status === 'PUBLISHED') {
+      this.logger.log(
+        `Triage publication for ${triage.repository}#${triage.issueNumber}: publicationStatus=PUBLISHED githubCommentId=${result.commentId}`,
+      );
+      return;
+    }
+
+    this.logger.log(
+      `Triage publication for ${triage.repository}#${triage.issueNumber}: publicationStatus=${result.reason}`,
+    );
   }
 
   private async persistHumanReview(
