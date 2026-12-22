@@ -6,11 +6,13 @@ import type {
 } from '../../services/catalog/project-catalog.service.js';
 
 const projectCatalogToolInputSchema = z.object({}).strict();
-const projectContextSchema = z.object({
-  repository: z.string().min(1),
-  responsibles: z.array(z.string()),
-  triageInstructions: z.array(z.string()),
-});
+const projectContextSchema = z
+  .object({
+    repository: z.string().min(1),
+    responsibles: z.array(z.string()),
+    triageInstructions: z.array(z.string()),
+  })
+  .strict();
 
 export type ProjectCatalogToolResult =
   | {
@@ -23,14 +25,18 @@ export type ProjectCatalogToolResult =
     };
 
 export const ProjectCatalogToolResultSchema = z.discriminatedUnion('found', [
-  z.object({
-    found: z.literal(true),
-    project: projectContextSchema,
-  }),
-  z.object({
-    found: z.literal(false),
-    repository: z.string().min(1),
-  }),
+  z
+    .object({
+      found: z.literal(true),
+      project: projectContextSchema,
+    })
+    .strict(),
+  z
+    .object({
+      found: z.literal(false),
+      repository: z.string().min(1),
+    })
+    .strict(),
 ]);
 
 export function createProjectCatalogTool(
@@ -40,9 +46,17 @@ export function createProjectCatalogTool(
   return tool(
     async (_input: z.infer<typeof projectCatalogToolInputSchema>) => {
       const project = await projectCatalogService.findByRepository(repository);
-      const result: ProjectCatalogToolResult = project
-        ? { found: true, project }
-        : { found: false, repository };
+      const result: ProjectCatalogToolResult =
+        project && project.repository === repository
+          ? {
+              found: true,
+              project: {
+                repository: project.repository,
+                responsibles: project.responsibles,
+                triageInstructions: project.triageInstructions,
+              },
+            }
+          : { found: false, repository };
 
       return JSON.stringify(result);
     },

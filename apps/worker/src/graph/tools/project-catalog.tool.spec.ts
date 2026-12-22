@@ -6,10 +6,15 @@ import type {
 
 describe('createProjectCatalogTool', () => {
   it('returns the active project context for the application-bound repository', async () => {
-    const project: ProjectContext = {
+    const project: ProjectContext & {
+      id: string;
+      createdAt: Date;
+    } = {
+      id: 'internal-id',
       repository: 'equipe/projeto-teste',
       responsibles: ['time-plataforma'],
       triageInstructions: ['coletar passos de reprodução'],
+      createdAt: new Date('2026-12-22T00:00:00.000Z'),
     };
     const projectCatalogService = {
       findByRepository: jest.fn().mockResolvedValue(project),
@@ -26,7 +31,11 @@ describe('createProjectCatalogTool', () => {
     );
     expect(JSON.parse(String(result))).toEqual({
       found: true,
-      project,
+      project: {
+        repository: project.repository,
+        responsibles: project.responsibles,
+        triageInstructions: project.triageInstructions,
+      },
     });
   });
 
@@ -60,5 +69,26 @@ describe('createProjectCatalogTool', () => {
       tool.invoke({ repository: 'equipe/outro-repositorio' } as never),
     ).rejects.toThrow();
     expect(projectCatalogService.findByRepository).not.toHaveBeenCalled();
+  });
+
+  it('returns not-found when the service returns context for another repository', async () => {
+    const projectCatalogService = {
+      findByRepository: jest.fn().mockResolvedValue({
+        repository: 'equipe/outro-repositorio',
+        responsibles: ['outro-time'],
+        triageInstructions: ['outra orientação'],
+      }),
+    } as unknown as ProjectCatalogService;
+    const tool = createProjectCatalogTool(
+      projectCatalogService,
+      'equipe/projeto-teste',
+    );
+
+    const result = await tool.invoke({});
+
+    expect(JSON.parse(String(result))).toEqual({
+      found: false,
+      repository: 'equipe/projeto-teste',
+    });
   });
 });

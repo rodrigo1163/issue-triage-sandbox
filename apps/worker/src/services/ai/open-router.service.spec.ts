@@ -83,6 +83,11 @@ describe('OpenRouterService tool calling', () => {
     });
     expect(catalogTool.invoke).toHaveBeenCalledWith(toolCall);
     expect(mockStructuredInvoke).toHaveBeenCalledTimes(1);
+    expect(mockStructuredInvoke).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ tool_call_id: 'call-1' }),
+      ]),
+    );
     expect(result).toEqual({
       success: true,
       data: {
@@ -138,5 +143,75 @@ describe('OpenRouterService tool calling', () => {
     }
     expect(result.error).toContain('registered');
     expect(catalogTool.invoke).not.toHaveBeenCalled();
+  });
+
+  it('returns a controlled error when the approved tool throws', async () => {
+    mockModelInvoke.mockResolvedValue({
+      tool_calls: [{ id: 'call-1', name: 'get_project_catalog', args: {} }],
+    });
+    catalogTool.invoke = jest
+      .fn()
+      .mockRejectedValue(new Error('catalog unavailable'));
+    const service = new OpenRouterService(env);
+
+    const result = await service.generateStructuredWithTools(
+      'system',
+      'user',
+      outputSchema,
+      [catalogTool],
+    );
+
+    expect(result.success).toBe(false);
+    if (result.success) {
+      throw new Error('Expected the tool failure to be returned');
+    }
+    expect(result.error).toContain('catalog unavailable');
+  });
+
+  it('rejects multiple tool calls in one classification step', async () => {
+    mockModelInvoke.mockResolvedValue({
+      tool_calls: [
+        { id: 'call-1', name: 'get_project_catalog', args: {} },
+        { id: 'call-2', name: 'get_project_catalog', args: {} },
+      ],
+    });
+    const service = new OpenRouterService(env);
+
+    const result = await service.generateStructuredWithTools(
+      'system',
+      'user',
+      outputSchema,
+      [catalogTool],
+    );
+
+    expect(result.success).toBe(false);
+    if (result.success) {
+      throw new Error('Expected multiple tool calls to fail');
+    }
+    expect(result.error).toContain('exactly one');
+    expect(catalogTool.invoke).not.toHaveBeenCalled();
+  });
+
+  it('returns a controlled error when the structured response is invalid', async () => {
+    mockModelInvoke.mockResolvedValue({
+      tool_calls: [{ id: 'call-1', name: 'get_project_catalog', args: {} }],
+    });
+    mockStructuredInvoke.mockRejectedValue(
+      new Error('invalid structured output'),
+    );
+    const service = new OpenRouterService(env);
+
+    const result = await service.generateStructuredWithTools(
+      'system',
+      'user',
+      outputSchema,
+      [catalogTool],
+    );
+
+    expect(result.success).toBe(false);
+    if (result.success) {
+      throw new Error('Expected invalid structured output to fail');
+    }
+    expect(result.error).toContain('invalid structured output');
   });
 });
