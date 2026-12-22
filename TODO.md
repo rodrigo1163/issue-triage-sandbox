@@ -51,14 +51,14 @@ comentário no GitHub → consulta do resultado
 
 ### 2. Publicar a triagem no GitHub
 
-- [ ] Criar o serviço de publicação de comentário no GitHub.
-- [ ] Configurar autenticação por variável de ambiente, sem segredo no repositório.
-- [ ] Montar o comentário usando categoria, resumo e próximo passo validados.
-- [ ] Persistir o estado da publicação: pendente, publicada ou falha.
-- [ ] Persistir a confirmação retornada pelo GitHub, incluindo o identificador do comentário.
-- [ ] Persistir o motivo quando a publicação falhar.
-- [ ] Impedir comentário duplicado em reprocessamentos ou reenvios.
-- [ ] Criar testes da publicação simulando sucesso, falha e duplicidade.
+- [x] Criar o serviço de publicação de comentário no GitHub.
+- [x] Configurar autenticação por variável de ambiente, sem segredo no repositório.
+- [x] Montar o comentário usando categoria, resumo e próximo passo validados.
+- [x] Persistir o estado da publicação: pendente, publicada ou falha.
+- [x] Persistir a confirmação retornada pelo GitHub, incluindo o identificador do comentário.
+- [x] Persistir o motivo quando a publicação falhar.
+- [x] Impedir comentário duplicado em reprocessamentos ou reenvios.
+- [x] Criar testes da publicação simulando sucesso, falha e duplicidade.
 
 ### 3. Criar a consulta do resultado
 
@@ -121,4 +121,8 @@ comentário no GitHub → consulta do resultado
 - Já existem testes automatizados do catálogo, do harness de tools e do nó `identifyIntent`.
 - Issues `BUG` e `IMPROVEMENT` passam pelos especialistas, são validadas e
   terminam como `ANALYZED` ou `HUMAN_REVIEW`.
-- A publicação no GitHub e o endpoint de consulta ainda não existem.
+- A publicação idempotente no GitHub foi implementada com o marcador
+  `issue-triage-assistant:v1:triage:<triageId>` e testes de sucesso, falha,
+  redelivery, concorrência e recuperação após queda.
+- Retry agendado, endpoint de consulta, demonstração real e documentação final
+  das atividades posteriores continuam pendentes.

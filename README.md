@@ -36,11 +36,14 @@ Backend distribuído para receber issues do GitHub, organizar o processamento e 
 - [x] Encaminhamento de repositórios desconhecidos e issues sem descrição para revisão humana.
 - [x] Grafo LangGraph no Worker com `identifyIntent` como primeiro nó.
 - [x] Classificação inicial em `BUG`, `IMPROVEMENT`, `QUESTION` ou `HUMAN_REVIEW`.
+- [x] Especialistas de bugs e melhorias com saída validada.
+- [x] Publicação idempotente de triagens analisadas no GitHub.
+- [x] Persistência da confirmação ou falha da publicação.
 
 ## O que está parcialmente pronto
 
-- [ ] A deduplicação da entrada está pronta, mas a idempotência da publicação no GitHub ainda não foi implementada.
-- [ ] O Worker executa `identifyIntent`, mas ainda não possui especialistas de bugs ou melhorias.
+- [x] A deduplicação da entrada e a idempotência da publicação no GitHub estão implementadas.
+- [ ] Ainda falta criar o endpoint de consulta do resultado e definir o retry agendado da publicação.
 
 ## O que falta para finalizar o desafio
 
@@ -55,17 +58,17 @@ Backend distribuído para receber issues do GitHub, organizar o processamento e 
 - [x] Escolher e integrar o adaptador do provedor OpenRouter.
 - [x] Criar a fundação do harness com instruções fixas e saída estruturada validada.
 - [x] Expor o catálogo como ferramenta controlada da IA.
-- [ ] Criar especialista para bugs.
-- [ ] Criar especialista para melhorias.
+- [x] Criar especialista para bugs.
+- [x] Criar especialista para melhorias.
 - [x] Classificar como `BUG`, `IMPROVEMENT` ou `QUESTION`.
-- [ ] Gerar resumo e sugestão de próximo passo.
-- [ ] Impedir que a IA invente causas, arquivos ou diagnósticos.
+- [x] Gerar resumo e sugestão de próximo passo.
+- [x] Impedir que a IA invente causas, arquivos ou diagnósticos.
 
 ### GitHub e consulta
 
-- [ ] Publicar comentário de triagem na issue.
-- [ ] Registrar confirmação ou falha da publicação.
-- [ ] Impedir comentários duplicados no GitHub.
+- [x] Publicar comentário de triagem na issue.
+- [x] Registrar confirmação ou falha da publicação.
+- [x] Impedir comentários duplicados no GitHub.
 - [ ] Criar endpoint de consulta por repositório e número da issue.
 - [ ] Retornar categoria, resumo, proposta e estado da publicação.
 
@@ -103,11 +106,26 @@ Worker verifica descrição e catálogo
                         ferramenta `get_project_catalog`
                               ↓
                         classificação estruturada
-                              ├─ BUG → especialista futuro
-                              ├─ IMPROVEMENT → especialista futuro
+                              ├─ BUG → especialista → análise validada
+                              ├─ IMPROVEMENT → especialista → análise validada
                               ├─ QUESTION → HUMAN_REVIEW
                               └─ HUMAN_REVIEW → revisão humana
+                                      ↓
+                             (somente análise validada)
+                           ANALYZED + PENDING
+                                      ↓
+                                  PUBLISHING
+                                      ↓
+                           PUBLISHED ou FAILED
 ```
+
+O Worker não publica propostas automáticas para triagens `HUMAN_REVIEW`. Para
+uma análise válida, o comentário usa somente a categoria, o resumo e o próximo
+passo persistidos. O marcador determinístico
+`<!-- issue-triage-assistant:v1:triage:<triageId> -->` é procurado antes do
+`POST`; por isso uma redelivery ou uma queda depois do `POST` recupera o
+comentário existente sem criar outro. O campo `publicationStatus` registra
+`PENDING`, `PUBLISHING`, `PUBLISHED` ou `FAILED`.
 
 ## Ferramenta controlada do catálogo
 
@@ -157,8 +175,15 @@ Configure os arquivos `.env` usando os exemplos:
 - `apps/worker/.env.example`
 
 O `DATABASE_URL` deve apontar para o PostgreSQL local do Docker Compose.
-O Worker também precisa de `OPENROUTER_API_KEY` e `OPENROUTER_MODEL` válidos.
+O Worker também precisa de `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` e
+`GITHUB_TOKEN` válidos. O token precisa poder ler e criar comentários no
+repositório de teste; use `GITHUB_API_URL` para uma API compatível quando
+necessário. Nunca coloque o token real no `.env.example` nem em arquivos
+versionados.
 
 ## Próximo passo atual
 
-Implementar o especialista de bugs e, depois, o especialista de melhorias. A validação end-to-end via SQS e OpenRouter depende de `SQS_QUEUE_URL` e `OPENROUTER_API_KEY` válidas. Já existem testes unitários do catálogo, do harness de tools e do nó `identifyIntent`; ainda faltam os testes das integrações seguintes.
+Implementar o endpoint de consulta por repositório e número da issue e, depois,
+definir retry e recuperação para publicações que falharem. A validação
+end-to-end via SQS, OpenRouter e GitHub depende de `SQS_QUEUE_URL`,
+`OPENROUTER_API_KEY` e `GITHUB_TOKEN` válidos.
