@@ -1,12 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { ChatOpenAI } from '@langchain/openai';
+import { createAgent } from 'langchain';
 import type { StructuredToolInterface } from '@langchain/core/tools';
 import type { ZodType } from 'zod';
 import { EnvService } from '../../env/env.service.js';
 import type {
-  StructuredToolGenerationResult,
   StructuredGenerationResult,
   TriageLlmClient,
+  ToolObservation,
 } from '../../graph/services/triage-llm-client.js';
 
 @Injectable()
@@ -30,19 +31,40 @@ export class OpenRouterService implements TriageLlmClient {
     systemPrompt: string,
     userPrompt: string,
     schema: ZodType<T>,
+    tools: readonly StructuredToolInterface[] = [],
   ): Promise<StructuredGenerationResult<T>> {
     try {
-      const structuredClient = this.client.withStructuredOutput(schema, {
-        name: 'issue_intent',
+      const agent = createAgent({
+        model: this.client,
+        tools: Array.from(tools),
+        responseFormat: schema,
       });
-      const data = (await structuredClient.invoke([
-        ['system', systemPrompt],
-        ['user', userPrompt],
-      ])) as T;
+      const result = await agent.invoke({
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      });
+      const toolObservations = this.extractToolObservations(result.messages);
+
+      if (tools.length > 0 && toolObservations.length === 0) {
+        return {
+          success: false,
+          error: 'The agent did not call an approved tool',
+        };
+      }
+
+      if (!result.structuredResponse) {
+        return {
+          success: false,
+          error: 'The agent did not return a structured response',
+        };
+      }
 
       return {
         success: true,
-        data,
+        data: result.structuredResponse as T,
+        toolObservations,
       };
     } catch (error) {
       return {
@@ -52,84 +74,26 @@ export class OpenRouterService implements TriageLlmClient {
     }
   }
 
-  async generateStructuredWithTools<T>(
-    systemPrompt: string,
-    userPrompt: string,
-    schema: ZodType<T>,
-    tools: readonly StructuredToolInterface[],
-  ): Promise<StructuredToolGenerationResult<T>> {
-    try {
-      if (tools.length === 0) {
-        return {
-          success: false,
-          error: 'At least one approved tool is required',
-        };
-      }
-
-      const modelWithTools = this.client.bindTools(Array.from(tools), {
-        tool_choice: 'required',
-      });
-      const messages: Array<['system' | 'user', string]> = [
-        ['system', systemPrompt],
-        ['user', userPrompt],
-      ];
-      const response = await modelWithTools.invoke(messages);
-      const toolCalls = response.tool_calls ?? [];
-
-      if (toolCalls.length !== 1) {
-        return {
-          success: false,
-          error: `Expected exactly one tool call, received ${toolCalls.length}`,
-        };
-      }
-
-      const [toolCall] = toolCalls;
-      const selectedTool = tools.find((tool) => tool.name === toolCall.name);
-
-      if (!selectedTool) {
-        return {
-          success: false,
-          error: `Tool ${toolCall.name} is not registered by the application`,
-        };
-      }
-
-      const toolMessage = await selectedTool.invoke(toolCall);
-      const structuredClient = this.client.withStructuredOutput(schema, {
-        name: 'issue_intent',
-      });
-      const data = (await structuredClient.invoke([
-        ...messages,
-        response,
-        toolMessage,
-      ])) as T;
-
-      return {
-        success: true,
-        data,
-        toolObservations: [
-          {
-            name: selectedTool.name,
-            content: this.serializeToolOutput(toolMessage),
-          },
-        ],
-      };
-    } catch (error) {
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : String(error),
-      };
+  private extractToolObservations(messages: unknown): ToolObservation[] {
+    if (!Array.isArray(messages)) {
+      return [];
     }
+
+    return messages
+      .filter((message): message is Record<string, unknown> => {
+        if (typeof message !== 'object' || message === null) {
+          return false;
+        }
+
+        return message.type === 'tool' || message.role === 'tool';
+      })
+      .map((message) => ({
+        name: typeof message.name === 'string' ? message.name : '',
+        content: this.serializeToolOutput(message.content),
+      }));
   }
 
   private serializeToolOutput(output: unknown): string {
-    if (typeof output === 'object' && output !== null && 'content' in output) {
-      const content = output.content;
-
-      return typeof content === 'string'
-        ? content
-        : (JSON.stringify(content) ?? String(content));
-    }
-
     return typeof output === 'string'
       ? output
       : (JSON.stringify(output) ?? String(output));

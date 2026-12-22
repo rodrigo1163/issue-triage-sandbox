@@ -1,17 +1,18 @@
 import type { StructuredToolInterface } from '@langchain/core/tools';
+import { createAgent } from 'langchain';
 import z from 'zod';
 import { OpenRouterService } from './open-router.service';
 import type { EnvService } from '../../env/env.service.js';
 
-const mockBindTools = jest.fn();
-const mockWithStructuredOutput = jest.fn();
-const mockModelInvoke = jest.fn();
-const mockStructuredInvoke = jest.fn();
+const mockAgentInvoke = jest.fn();
+
+jest.mock('langchain', () => ({
+  createAgent: jest.fn(),
+}));
 
 jest.mock('@langchain/openai', () => ({
   ChatOpenAI: jest.fn().mockImplementation(() => ({
-    bindTools: mockBindTools,
-    withStructuredOutput: mockWithStructuredOutput,
+    model: 'mock-chat-model',
   })),
 }));
 
@@ -31,10 +32,11 @@ const outputSchema = z.object({
 
 const catalogTool = {
   name: 'get_project_catalog',
-  invoke: jest.fn(),
 } as unknown as StructuredToolInterface;
 
-describe('OpenRouterService tool calling', () => {
+const mockCreateAgent = jest.mocked(createAgent);
+
+describe('OpenRouterService agent execution', () => {
   const env = {
     get: jest.fn((key: string) => {
       const values = {
@@ -48,46 +50,44 @@ describe('OpenRouterService tool calling', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockBindTools.mockReturnValue({ invoke: mockModelInvoke });
-    mockWithStructuredOutput.mockReturnValue({ invoke: mockStructuredInvoke });
-    catalogTool.invoke = jest.fn().mockResolvedValue({
-      role: 'tool',
-      content: '{"found":true}',
-      tool_call_id: 'call-1',
-    });
+    mockCreateAgent.mockReturnValue({ invoke: mockAgentInvoke } as never);
   });
 
-  it('executes only a registered tool and returns the final structured output', async () => {
-    const toolCall = {
-      id: 'call-1',
-      name: 'get_project_catalog',
-      args: {},
-    };
-    mockModelInvoke.mockResolvedValue({ tool_calls: [toolCall] });
-    mockStructuredInvoke.mockResolvedValue({
-      intent: 'BUG',
-      reason: 'há falha descrita',
-      missingInformation: [],
+  it('creates one agent with the approved tools and structured response strategy', async () => {
+    mockAgentInvoke.mockResolvedValue({
+      structuredResponse: {
+        intent: 'BUG',
+        reason: 'há falha descrita',
+        missingInformation: [],
+      },
+      messages: [
+        {
+          type: 'tool',
+          name: 'get_project_catalog',
+          content: '{"found":true}',
+        },
+      ],
     });
     const service = new OpenRouterService(env);
 
-    const result = await service.generateStructuredWithTools(
+    const result = await service.generateStructured(
       'system',
       'user',
       outputSchema,
       [catalogTool],
     );
 
-    expect(mockBindTools).toHaveBeenCalledWith([catalogTool], {
-      tool_choice: 'required',
+    expect(mockCreateAgent).toHaveBeenCalledWith({
+      model: expect.anything(),
+      tools: [catalogTool],
+      responseFormat: outputSchema,
     });
-    expect(catalogTool.invoke).toHaveBeenCalledWith(toolCall);
-    expect(mockStructuredInvoke).toHaveBeenCalledTimes(1);
-    expect(mockStructuredInvoke).toHaveBeenCalledWith(
-      expect.arrayContaining([
-        expect.objectContaining({ tool_call_id: 'call-1' }),
-      ]),
-    );
+    expect(mockAgentInvoke).toHaveBeenCalledWith({
+      messages: [
+        { role: 'system', content: 'system' },
+        { role: 'user', content: 'user' },
+      ],
+    });
     expect(result).toEqual({
       success: true,
       data: {
@@ -104,11 +104,18 @@ describe('OpenRouterService tool calling', () => {
     });
   });
 
-  it('returns a controlled error when the model does not call a tool', async () => {
-    mockModelInvoke.mockResolvedValue({ tool_calls: [] });
+  it('returns a controlled error when the agent does not call an approved tool', async () => {
+    mockAgentInvoke.mockResolvedValue({
+      structuredResponse: {
+        intent: 'BUG',
+        reason: 'classificação sem consulta',
+        missingInformation: [],
+      },
+      messages: [],
+    });
     const service = new OpenRouterService(env);
 
-    const result = await service.generateStructuredWithTools(
+    const result = await service.generateStructured(
       'system',
       'user',
       outputSchema,
@@ -117,20 +124,16 @@ describe('OpenRouterService tool calling', () => {
 
     expect(result.success).toBe(false);
     if (result.success) {
-      throw new Error('Expected the model response to fail');
+      throw new Error('Expected the missing tool observation to fail');
     }
     expect(result.error).toContain('tool');
-    expect(catalogTool.invoke).not.toHaveBeenCalled();
-    expect(mockStructuredInvoke).not.toHaveBeenCalled();
   });
 
-  it('rejects a tool call that was not registered by the application', async () => {
-    mockModelInvoke.mockResolvedValue({
-      tool_calls: [{ id: 'call-1', name: 'delete_repository', args: {} }],
-    });
+  it('returns a controlled error when the agent fails', async () => {
+    mockAgentInvoke.mockRejectedValue(new Error('agent failed'));
     const service = new OpenRouterService(env);
 
-    const result = await service.generateStructuredWithTools(
+    const result = await service.generateStructured(
       'system',
       'user',
       outputSchema,
@@ -139,79 +142,8 @@ describe('OpenRouterService tool calling', () => {
 
     expect(result.success).toBe(false);
     if (result.success) {
-      throw new Error('Expected the unregistered tool call to fail');
+      throw new Error('Expected the agent failure to be returned');
     }
-    expect(result.error).toContain('registered');
-    expect(catalogTool.invoke).not.toHaveBeenCalled();
-  });
-
-  it('returns a controlled error when the approved tool throws', async () => {
-    mockModelInvoke.mockResolvedValue({
-      tool_calls: [{ id: 'call-1', name: 'get_project_catalog', args: {} }],
-    });
-    catalogTool.invoke = jest
-      .fn()
-      .mockRejectedValue(new Error('catalog unavailable'));
-    const service = new OpenRouterService(env);
-
-    const result = await service.generateStructuredWithTools(
-      'system',
-      'user',
-      outputSchema,
-      [catalogTool],
-    );
-
-    expect(result.success).toBe(false);
-    if (result.success) {
-      throw new Error('Expected the tool failure to be returned');
-    }
-    expect(result.error).toContain('catalog unavailable');
-  });
-
-  it('rejects multiple tool calls in one classification step', async () => {
-    mockModelInvoke.mockResolvedValue({
-      tool_calls: [
-        { id: 'call-1', name: 'get_project_catalog', args: {} },
-        { id: 'call-2', name: 'get_project_catalog', args: {} },
-      ],
-    });
-    const service = new OpenRouterService(env);
-
-    const result = await service.generateStructuredWithTools(
-      'system',
-      'user',
-      outputSchema,
-      [catalogTool],
-    );
-
-    expect(result.success).toBe(false);
-    if (result.success) {
-      throw new Error('Expected multiple tool calls to fail');
-    }
-    expect(result.error).toContain('exactly one');
-    expect(catalogTool.invoke).not.toHaveBeenCalled();
-  });
-
-  it('returns a controlled error when the structured response is invalid', async () => {
-    mockModelInvoke.mockResolvedValue({
-      tool_calls: [{ id: 'call-1', name: 'get_project_catalog', args: {} }],
-    });
-    mockStructuredInvoke.mockRejectedValue(
-      new Error('invalid structured output'),
-    );
-    const service = new OpenRouterService(env);
-
-    const result = await service.generateStructuredWithTools(
-      'system',
-      'user',
-      outputSchema,
-      [catalogTool],
-    );
-
-    expect(result.success).toBe(false);
-    if (result.success) {
-      throw new Error('Expected invalid structured output to fail');
-    }
-    expect(result.error).toContain('invalid structured output');
+    expect(result.error).toContain('agent failed');
   });
 });

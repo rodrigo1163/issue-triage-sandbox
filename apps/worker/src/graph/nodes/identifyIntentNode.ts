@@ -1,9 +1,7 @@
 import type { TriageLlmClient } from '../services/triage-llm-client.js';
 import { IdentifyIntentPrompt } from '../prompts/v1/identifyIntent.js';
-import {
-  createProjectCatalogTool,
-  ProjectCatalogToolResultSchema,
-} from '../tools/project-catalog.tool.js';
+import { ProjectCatalogToolResultSchema } from '../../tools/project-catalog.tool.js';
+import { getTriageTools } from '../../tools/triage-tools.js';
 import { IssueIntentSchema, type TriageGraphState } from '../types.js';
 import { ProjectCatalogService } from '../../services/catalog/project-catalog.service.js';
 
@@ -17,15 +15,15 @@ export class IdentifyIntentNode {
 
   async execute(state: TriageGraphState): Promise<Partial<TriageGraphState>> {
     try {
-      const projectCatalogTool = createProjectCatalogTool(
+      const tools = getTriageTools(
         this.projectCatalogService,
         state.issue.repository,
       );
-      const result = await this.llmClient.generateStructuredWithTools(
+      const result = await this.llmClient.generateStructured(
         this.prompt.getSystemPrompt(),
         this.prompt.getUserPromptTemplate(state),
         IssueIntentSchema,
-        [projectCatalogTool],
+        tools,
       );
 
       if (!result.success) {

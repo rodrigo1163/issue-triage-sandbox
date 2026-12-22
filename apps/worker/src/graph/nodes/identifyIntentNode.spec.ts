@@ -20,7 +20,7 @@ describe('IdentifyIntentNode', () => {
   };
 
   it('passes the application-controlled catalog tool without direct project context', async () => {
-    const generateStructuredWithTools = jest.fn().mockResolvedValue({
+    const generateStructured = jest.fn().mockResolvedValue({
       success: true,
       data: {
         intent: 'BUG',
@@ -35,11 +35,7 @@ describe('IdentifyIntentNode', () => {
       ],
     });
     const llmClient = {
-      generateStructured: jest.fn().mockResolvedValue({
-        success: false,
-        error: 'legacy method called',
-      }),
-      generateStructuredWithTools,
+      generateStructured,
     } as unknown as TriageLlmClient;
     const projectCatalogService = {
       findByRepository: jest.fn().mockResolvedValue(project),
@@ -53,9 +49,9 @@ describe('IdentifyIntentNode', () => {
       reason: 'há falha descrita',
       missingInformation: [],
     });
-    expect(generateStructuredWithTools).toHaveBeenCalledTimes(1);
+    expect(generateStructured).toHaveBeenCalledTimes(1);
 
-    const [, userPrompt, , tools] = generateStructuredWithTools.mock.calls[0];
+    const [, userPrompt, , tools] = generateStructured.mock.calls[0];
     expect(JSON.parse(userPrompt)).not.toHaveProperty('projectContext');
     expect(tools).toHaveLength(1);
     expect(tools[0].name).toBe('get_project_catalog');
@@ -64,10 +60,6 @@ describe('IdentifyIntentNode', () => {
   it('returns the harness error without inventing an intent', async () => {
     const llmClient = {
       generateStructured: jest.fn().mockResolvedValue({
-        success: false,
-        error: 'legacy method called',
-      }),
-      generateStructuredWithTools: jest.fn().mockResolvedValue({
         success: false,
         error: 'catalog tool was not called',
       }),
@@ -84,8 +76,7 @@ describe('IdentifyIntentNode', () => {
 
   it('forces human review when the catalog tool reports a missing repository', async () => {
     const llmClient = {
-      generateStructured: jest.fn(),
-      generateStructuredWithTools: jest.fn().mockResolvedValue({
+      generateStructured: jest.fn().mockResolvedValue({
         success: true,
         data: {
           intent: 'BUG',

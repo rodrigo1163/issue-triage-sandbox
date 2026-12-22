@@ -1,10 +1,10 @@
-import { createProjectCatalogTool } from './project-catalog.tool';
+import { getProjectCatalogTool } from './project-catalog.tool';
 import type {
   ProjectCatalogService,
   ProjectContext,
-} from '../../services/catalog/project-catalog.service.js';
+} from '../services/catalog/project-catalog.service.js';
 
-describe('createProjectCatalogTool', () => {
+describe('getProjectCatalogTool', () => {
   it('returns the active project context for the application-bound repository', async () => {
     const project: ProjectContext & {
       id: string;
@@ -19,7 +19,7 @@ describe('createProjectCatalogTool', () => {
     const projectCatalogService = {
       findByRepository: jest.fn().mockResolvedValue(project),
     } as unknown as ProjectCatalogService;
-    const tool = createProjectCatalogTool(
+    const tool = getProjectCatalogTool(
       projectCatalogService,
       'equipe/projeto-teste',
     );
@@ -43,7 +43,7 @@ describe('createProjectCatalogTool', () => {
     const projectCatalogService = {
       findByRepository: jest.fn().mockResolvedValue(null),
     } as unknown as ProjectCatalogService;
-    const tool = createProjectCatalogTool(
+    const tool = getProjectCatalogTool(
       projectCatalogService,
       'equipe/desconhecido',
     );
@@ -60,7 +60,7 @@ describe('createProjectCatalogTool', () => {
     const projectCatalogService = {
       findByRepository: jest.fn(),
     } as unknown as ProjectCatalogService;
-    const tool = createProjectCatalogTool(
+    const tool = getProjectCatalogTool(
       projectCatalogService,
       'equipe/projeto-teste',
     );
@@ -79,7 +79,7 @@ describe('createProjectCatalogTool', () => {
         triageInstructions: ['outra orientação'],
       }),
     } as unknown as ProjectCatalogService;
-    const tool = createProjectCatalogTool(
+    const tool = getProjectCatalogTool(
       projectCatalogService,
       'equipe/projeto-teste',
     );

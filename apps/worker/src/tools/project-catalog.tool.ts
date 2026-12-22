@@ -3,7 +3,7 @@ import z from 'zod';
 import type {
   ProjectCatalogService,
   ProjectContext,
-} from '../../services/catalog/project-catalog.service.js';
+} from '../services/catalog/project-catalog.service.js';
 
 const projectCatalogToolInputSchema = z.object({}).strict();
 const projectContextSchema = z
@@ -39,7 +39,7 @@ export const ProjectCatalogToolResultSchema = z.discriminatedUnion('found', [
     .strict(),
 ]);
 
-export function createProjectCatalogTool(
+export function getProjectCatalogTool(
   projectCatalogService: ProjectCatalogService,
   repository: string,
 ) {
